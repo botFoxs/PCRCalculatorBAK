@@ -159,14 +159,14 @@ namespace Elements
             }*/
 
         //public static int GetSummonResourceId(int _unitId) => (int) ManagerSingleton<MasterDataManager>.Instance.masterUnitData[UnitUtility.GetUnitResourceId(_unitId)].PrefabId;
-        /*
-            public static bool IsPersonUnit(int _unitId)
-            {
-              _unitId = UnitUtility.GetUnitResourceId(_unitId);
-              UnitDefine.UnitType unitType = UnitUtility.getUnitType(_unitId);
-              return unitType == UnitDefine.UnitType.PERSON || unitType == UnitDefine.UnitType.GUEST;
-            }
+    public static bool IsPersonUnit(int _unitId)
+    {
+      _unitId = GetUnitResourceId(_unitId);
+      UnitDefine.UnitType unitType = getUnitType(_unitId);
+      return unitType == UnitDefine.UnitType.PERSON || unitType == UnitDefine.UnitType.GUEST;
+    }
 
+        /*
             public static bool IsPlayableUnit(int _unitId)
             {
               MasterUnitData.UnitData unitData = ManagerSingleton<MasterDataManager>.Instance.masterUnitData.Get(_unitId);
@@ -265,7 +265,11 @@ namespace Elements
 
     private static int round(float _f) => (double) _f - (double) (int) _f >= 0.5 || Mathf.Approximately((float) (int) _f + 0.5f, _f) ? (int) _f + 1 : (int) _f;
     */
-    private static UnitDefine.UnitType getUnitType(int _unitId) => (UnitDefine.UnitType) (_unitId / 100000);
+    private static UnitDefine.UnitType getUnitType(int _unitId) 
+    {
+        int typeValue = _unitId / 100000;
+        return (UnitDefine.UnitType) (typeValue == 6 ? 1 : typeValue);
+    }
 /*
     public static int GetUnitMaxRank(int _unitId)
     {
@@ -3680,6 +3684,8 @@ namespace Elements
         {
             if (_unitId == 418101)
                 return 418131;
+            if (_unitId == 435601)
+                return 435601;
             if (_unitId >= 403101 && _unitId <= 403109)
                 return _unitId + 30;
             if (!IsUnitTypePersonOrSummonPerson(_unitId) || IsUnitTypeSummonPersonOnly(_unitId) && _rarity == 0)

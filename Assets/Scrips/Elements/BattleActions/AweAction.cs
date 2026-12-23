@@ -22,15 +22,16 @@ namespace Elements
       Skill _skill,
       float _starttime,
       Dictionary<int, bool> _enabledChildAction,
-      Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+      ValueDictionary _valueDictionary)
     {
       base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
-            double dodgeByLevelDiff = BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel());
+            double dodgeByLevelDiff = BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target);
 
-            double num = BattleManager.Random(0.0f, 1f, new RandomData(_source, _target.Owner, ActionId, 4, (float)dodgeByLevelDiff));
+            var randomData = new RandomData(_source, _target.Owner, ActionId, 4, (float)dodgeByLevelDiff);
+            double num = BattleManager.Random(0.0f, 1f, ref randomData);
       AweData _aweData = new AweData
       {
-        LifeTime = _valueDictionary[eValueNumber.VALUE_3],
+        LifeTime = (float)_valueDictionary[eValueNumber.VALUE_3],
         AweType = (eAweType) ActionDetail1,
         CountLimit = ActionDetail2 == 0 ? -1 : ActionDetail2,
         Value = _valueDictionary[eValueNumber.VALUE_1] / 100f
@@ -46,7 +47,7 @@ namespace Elements
         skillEffectCtrl.SetPossitionAppearanceType(actionEffect, _target, _target.Owner, _skill);
         skillEffectCtrl.ExecAppendCoroutine();
       }*/
-      //double dodgeByLevelDiff = (double) BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel());
+      //double dodgeByLevelDiff = (double) BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target);
       if (num <= dodgeByLevelDiff)
       {
         AppendIsAlreadyExeced(_target.Owner, _num);
@@ -67,13 +68,13 @@ namespace Elements
     public override void SetLevel(float _level)
     {
       base.SetLevel(_level);
-      Value[eValueNumber.VALUE_1] = (float) (MasterData.action_value_1 + MasterData.action_value_2 * _level);
-      Value[eValueNumber.VALUE_3] = (float) (MasterData.action_value_3 + MasterData.action_value_4 * _level);
+      Value[eValueNumber.VALUE_1] = MasterData.action_value_1 + MasterData.action_value_2 * _level;
+      Value[eValueNumber.VALUE_3] = MasterData.action_value_3 + MasterData.action_value_4 * _level;
     }
 
     public class AweData
     {
-      public float Value;
+      public double Value;
       public float LifeTime;
       public int CountLimit = -1;
       public eAweType AweType = eAweType.UB_AND_SKILL;

@@ -1,5 +1,6 @@
 ﻿using System.Collections;
 using System.Collections.Generic;
+using Elements.Battle;
 
 namespace Elements
 {
@@ -38,13 +39,13 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+          ValueDictionary _valueDictionary)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
             AppendIsAlreadyExeced(_target.Owner, _num);
             _target.Owner.IsStealth = true;
             battleManager.QueueUpdateSkillTarget();
-            _target.Owner.AppendCoroutine(updateStealth(_valueDictionary[eValueNumber.VALUE_1], _target.Owner), ePauseType.SYSTEM);
+            _target.Owner.AppendCoroutine(updateStealth((float)_valueDictionary[eValueNumber.VALUE_1], _target.Owner), ePauseType.SYSTEM);
             if (_skill.AnimId != 0 && _source.GetCurrentSpineCtrl().IsAnimation(_skill.AnimId, _skill.SkillNum, 1))
             {
                 _sourceActionController.AppendCoroutine(updateStartMotion(_source, _sourceActionController, _skill), ePauseType.SYSTEM, (_skill.BlackOutTime > 0f) ? _source : null);
@@ -109,7 +110,9 @@ namespace Elements
                     List<UnitCtrl> unitCtrlList = _source.IsOther ? stealthAction.battleManager.EnemyList : stealthAction.battleManager.UnitList;
                     if (unitCtrlList.Contains(_source))
                         unitCtrlList.Remove(_source);
+                    stealthAction.battleManager.QueueUpdateSkillTarget();
                     _source.IsDead = true;
+                    stealthAction.battleManager.CheckAcnLosingBattleFinish();
                     _source.CureAllAbnormalState();
                     stealthAction.battleManager.CallbackFadeOutDone(_source);
                     stealthAction.battleManager.CallbackDead(_source);
@@ -126,7 +129,7 @@ namespace Elements
             float timer = _duration;
             while (timer > 0.0)
             {
-                timer -= stealthAction.battleManager.DeltaTime_60fps;
+                timer -= BattleManager.DeltaTime_60fps;
                 yield return null;
             }
             _target.IsStealth = false;

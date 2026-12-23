@@ -16,9 +16,11 @@ using OfficeOpenXml;
 using OfficeOpenXml.Drawing;
 using OfficeOpenXml.Style;
 using PCRCaculator;
+using PCRCaculator.Battle;
 using PCRCaculator.Guild;
 using SFB;
 using TMPro;
+using UnityEditor;
 using UnityEngine;
 using Application = UnityEngine.Application;
 using Color = System.Drawing.Color;
@@ -135,7 +137,7 @@ namespace ExcelHelper
 
                 var lovedict = json["read_story_ids"].ToObject<int[]>()
                     .Select(x =>
-                        MainManager.Instance.unitStoryLoveDic.TryGetValue(x, out var y)
+                        MainManager.Instance.UnitStoryLoveDic.TryGetValue(x, out var y)
                             ? (x / 1000 * 100 + 1, y)
                             : (0, 0))
                     .GroupBy(p => p.Item1)
@@ -177,6 +179,7 @@ namespace ExcelHelper
                 var json = JToken.Parse(File.ReadAllText(path))["data"];
                 var turn = (int) json["battle_log"]["data"]["lap_num"];
                 var ids = Enumerable.Range(1, 5).Select(i => (int)json["battle_log"][$"unit_id_{i}"])
+                    .Where(id => id > 0)
                     .OrderBy(t => MainManager.Instance.UnitRarityDic[t].detailData.searchAreaWidth)
                     .ThenBy(t => t).Append((int)json["battle_log"][$"unit_id_{6}"]).ToArray();
                 var idinv = ids.Select((t, i) => (t, i)).ToDictionary(k => k.t, k => k.i);
@@ -194,7 +197,7 @@ namespace ExcelHelper
                         {
                             playrCharacters = json["battle_log"]["data"]["units"].Values().Select(t =>
                             {
-                                var unit = new UnitData(id: (int) t["unit_id"])
+                                var unit = new UnitData(id: (int)t["unit_id"])
                                 {
                                     equipLevel = new int[]
                                     {
@@ -218,7 +221,13 @@ namespace ExcelHelper
                                         : (int)t["battle_rarity"],
                                     rank = (int)t["rank"],
                                     uniqueEqLv = (int)t["unique"],
-                                    //专2(该模块不用了不修)
+                                    uniqueEq2Lv = t["unique2"]?.ToObject<int?>() ?? -1,
+                                    exEquip = t["exEquip"]?.Values<string>() is { } values && values.Any()
+                                        ? values.Select(int.Parse).ToArray()
+                                        : new int[] { 0, 0, 0 },
+                                    exEquipLevel = t["exEquipLevel"]?.Values<string>() is { } levelValues && levelValues.Any()
+                                        ? levelValues.Select(int.Parse).ToArray()
+                                        : new int[] { 0, 0, 0 }
                                 };
                                 foreach (var key in unit.playLoveDic.Keys.ToArray())
                                 {
@@ -230,9 +239,7 @@ namespace ExcelHelper
                         },
                         currentGuildMonth = (int) json["battle_log"]["data"]["clan_battle_id"],
                         currentGuildEnemyNum = (int) json["battle_log"]["data"]["order_num"] - 1,
-                        currentTurn = (turn > 3 ? 1 : 0) + (turn > 10 ? 1 : 0) + (turn > 35 ? 1 : 0) +
-                                      (turn > 45 ? 1 : 0) +
-                                      1,
+                        currentTurn = (int) json["battle_log"]["data"]["phase"],
                     },
                     UBExecTime = json["timeline"].Select(j => new
                             {unit = idinv[(int) j["unit_id"]], frame = (int) j["press"]})
@@ -265,6 +272,7 @@ namespace ExcelHelper
             catch (Exception e)
             {
                 MainManager.Instance.WindowConfigMessage(e.ToString(), null);
+                Debug.LogError(e);
                 guildTimelineData = null;
                 return false;
             }
@@ -369,15 +377,65 @@ namespace ExcelHelper
             return false;
         }
 
-        public static bool AsmExportEnabled =>
-            Application.isEditor || File.Exists("patch_asm_exportaabbabab");
-        public static bool AsmExportEnabled2 =>
-            Application.isEditor || File.Exists("patch_lerist");
-        public static bool PyExportEnabled =>
-            Application.isEditor || File.Exists("patch_py_exportaabbabab");
+        private static string CalculateMD5(string file)
+        {
+            using (var md5 = System.Security.Cryptography.MD5.Create())
+            using (var stream = File.OpenRead(file))
+            {
+                byte[] hashBytes = md5.ComputeHash(stream);
+                return BitConverter.ToString(hashBytes).Replace("-", "").ToLowerInvariant();
+            }
+        }
+        public static bool AsmExportEnabled
+        {
+            get
+            {
+                string file1 = "asm";
+                string file2 = Application.persistentDataPath + "/asm";
+                const string expectedHash = "45d17edf0e54c2ff1ab4bd708fa3201b";
+
+                if (File.Exists(file1))
+                    return CalculateMD5(file1).Equals(expectedHash, StringComparison.OrdinalIgnoreCase);
+
+                if (File.Exists(file2))
+                    return CalculateMD5(file2).Equals(expectedHash, StringComparison.OrdinalIgnoreCase);
+
+                return false;
+            }
+        }
+        public static bool KdExportEnabled
+        {
+            get
+            {
+                string file = Application.persistentDataPath + "/kd";
+                const string expectedHash = "5608643a90f8385f0a42f0550da28b58";
+
+                if (File.Exists(file))
+                    return CalculateMD5(file).Equals(expectedHash, StringComparison.OrdinalIgnoreCase);
+
+                return false;
+            }
+        }
+        public static bool PyExportEnabled
+        {
+            get
+            {
+                string file1 = "atl";
+                string file2 = Application.persistentDataPath + "/atl";
+                const string expectedHash = "ABE86D01E8B7E0B727803C9922546464";
+
+                if (File.Exists(file1) && CalculateMD5(file1).Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+                if (File.Exists(file2) && CalculateMD5(file2).Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+                return false;
+            }
+        }
+
         public static void SaveExcel(int type, string defaultName = "")
         {
-            bool isSuccess = true;
             string filePath = "";
 #if PLATFORM_ANDROID
 
@@ -430,178 +488,19 @@ namespace ExcelHelper
             //if (File.Exists("patch_asm_exportaabbabab"))
             //    File.WriteAllText(filePath + ".asm", CreateAsmString());
             if (AsmExportEnabled)
-                File.WriteAllText(filePath + ".asm", CreateAsmString());
+            {
+                int bossId = TimelineData.playerGroupData.selectedEnemyIDs[0];
+                var context = AsmTimelineScriptExporter.CreateContext(
+                    TimelineData,
+                    bossId,
+                    GuildCalculator.Instance.PrimaryBossUnitIds,
+                    TimelineData.playerGroupData.playerData.playrCharacters,
+                    GuildManager.Instance.GetFinalTalentSkillNodeDescription(),
+                    GuildManager.Instance.GetFinalTeamSkillNodeDescription());
+                File.WriteAllText(filePath + ".asm", AsmTimelineScriptExporter.CreateContent(context));
+            }
             if (PyExportEnabled)
-                File.WriteAllText(filePath + ".py", CreatePyString());
-        }
-
-        private static (string, Func<UnitData, object>)[] conditions =
-        {
-            ("st", c => c.rarity),
-            ("rk", c => c.rank),
-            ("e1", c => int.TryParse(c.equipLevel[0].ToString(), out var val) ? val : -1),
-            ("e2", c => int.TryParse(c.equipLevel[1].ToString(), out var val) ? val : -1),
-            ("e3", c => int.TryParse(c.equipLevel[2].ToString(), out var val) ? val : -1),
-            ("e4", c => int.TryParse(c.equipLevel[3].ToString(), out var val) ? val : -1),
-            ("e5", c => int.TryParse(c.equipLevel[4].ToString(), out var val) ? val : -1),
-            ("e6", c => int.TryParse(c.equipLevel[5].ToString(), out var val) ? val : -1),
-            ("ub", c => c.skillLevel[0]),
-            ("s1", c => c.skillLevel[1]),
-            ("s2", c => c.skillLevel[2]),
-            ("ex", c => c.skillLevel[3]),
-            ("lv", c => c.level)
-        };
-
-        private static string UnitDetail(UnitData info)
-        {
-            var lstring = string.Join(",", new[]
-            {
-                info.skillLevel[0], info.skillLevel[1], info.skillLevel[2], info.skillLevel[3]
-            });
-            string unitsLove = JsonConvert.SerializeObject(info.playLoveDic);
-            return $"{info.unitId}|{info.level}|{info.rarity}|{info.love2}|{(int)info.rank}|{string.Concat(info.equipLevel.Select(l => l.ToString()[0]))}|{lstring}|{info.uniqueEqLv}|{info.uniqueEq2Lv}|000|{unitsLove}";
-        }
-
-        private static string ToTime(long time, int limit)
-        {
-            return $"{time / 3600}:{(time / 60 % 60):D2}:{(time % 60):D2} ({limit - time:D4}";
-        }
-
-        private static string CreateAsmString()
-        {
-            int seed = TimelineData.currentRandomSeed;
-            var units = TimelineData.playerGroupData.playerData.playrCharacters;
-            var cdict = units.ToDictionary(u => u.unitId, u => new { name = u.GetNicName(), unit = u });
-            var enemy = "boss";
-            var msg = new StringBuilder();
-            var src = new StringBuilder();
-
-            const string header = "log seed\n";
-            src.AppendLine(header);
-
-            foreach (var pair in cdict)
-            {
-                var cond = string.Join(" ", conditions.Select(t => $"{t.Item1}={t.Item2(pair.Value.unit)}"));
-
-                src.AppendLine($"//require {pair.Key}:{cond}");
-            }
-
-            src.AppendLine($"//require {TimelineData.playerGroupData.selectedEnemyIDs[0]}:");
-
-            foreach (var tuple in cdict)
-            {
-                int unitId = tuple.Value.unit.unitId;
-                string name = tuple.Value.name;
-                switch (unitId)
-                {
-                    case 105701:
-                        unitId = 170301;
-                        break;
-                    case 106101:
-                        name = "矛衣未";
-                        break;
-                    case 114701:
-                        name = "春511";
-                        break;
-                    case 125001:
-                        name = "解511";
-                        break;
-                }
-                src.AppendLine($"mov {unitId},{name}");
-            }
-
-            //var damage = dmgs.Where(pair => pair.Key <= 999999).Sum(pair => pair.Value);
-            //msg.AppendLine($"对\"{enemy}\"（{seed}:{enemy}-{PCRBattle.Instance.enemyUnitid}）造成{damage}伤害：");
-            msg.AppendLine(string.Join("\n", cdict.Select(c => $"{UnitDetail(c.Value.unit)}|{c.Value.name}")));
-            msg.AppendLine($"boss: {TimelineData.playerGroupData.selectedEnemyIDs[0]}");
-            msg.AppendLine("帧轴：");
-
-            var skippingFrame = 0;
-            cdict.Add(TimelineData.playerGroupData.selectedEnemyIDs[0], new { name = string.Empty, unit = (UnitData)null });
-
-            var limit = 60 * 90;// __instance.GetMiliLimitTime() / 1000;
-
-            foreach (var (unit, data) in TimelineData.allUnitStateChangeDic.SelectMany(pair =>
-                             pair.Value.Select(dat => (pair.Key, dat)))
-                         .Where(t => t.dat.changStateTo == UnitCtrl.ActionState.SKILL_1)
-                         .OrderBy(t => t.dat.realFrameCount))
-            {
-                var frame = data.currentFrameCount;
-                var unit_id = unit;
-                string name;
-                if (unit_id <= 200000)
-                {
-                    name = unit_id switch
-                    {
-                      106101 => "矛衣未",
-                      114701 => "春511",
-                      125001 => "解511",
-                      _ => cdict[unit].name,
-                    };
-                    msg.AppendLine($"{ToTime(limit - data.currentFrameCount, limit)}:{data.realFrameCount})\t{name}");
-                    src.AppendLine($"wait {data.realFrameCount}; pressub {name}; // lframe {data.currentFrameCount}");
-                }
-                else
-                {
-                    src.AppendLine($"//bossub");
-                    msg.AppendLine($"{ToTime(limit - data.currentFrameCount, limit)}:{data.realFrameCount})\tboss");
-                }
-            }
-
-            src.AppendLine(string.Join("\n", msg.ToString().Split('\n').Select(m => $"//{m}")));
-
-            return src.ToString();
-        }
-
-        private static string CreatePyString()
-        {
-            var units = TimelineData.playerGroupData.playerData.playrCharacters;
-            var cdict = units.ToDictionary(u => u.unitId, u => new { name = u.GetNicName(), unit = u });
-            var enemy = "boss";
-            var msg = new StringBuilder();
-            var src = new StringBuilder();
-            
-            src.AppendLine("from autotimeline import *\nimport sys\nsys.path.append('.')\n");
-            src.AppendLine($"print(\"校准位置：暂停\");\nautopcr.calibrate(\"暂停\")");
-            foreach (var tuple in cdict)
-            {
-                src.AppendLine($"print(\"校准位置： {tuple.Value.name}\");\nautopcr.calibrate(\"{tuple.Value.name}\")");
-            }
-
-            src.AppendLine("autopcr.setOffset(2, 0); # offset calibration");
-
-            msg.AppendLine(string.Join("\n", cdict.Select(c => $"{UnitDetail(c.Value.unit)}|{c.Value.name}")));
-            msg.AppendLine($"boss: {TimelineData.playerGroupData.selectedEnemyIDs[0]}");
-            msg.AppendLine("帧轴：");
-
-            var skippingFrame = 0;
-            cdict.Add(TimelineData.playerGroupData.selectedEnemyIDs[0], new { name = string.Empty, unit = (UnitData)null });
-
-            var limit = 60 * 90;// __instance.GetMiliLimitTime() / 1000;
-
-            foreach (var (unit, data) in TimelineData.allUnitStateChangeDic.SelectMany(pair =>
-                             pair.Value.Select(dat => (pair.Key, dat)))
-                         .Where(t => t.dat.changStateTo == UnitCtrl.ActionState.SKILL_1)
-                         .OrderBy(t => t.dat.realFrameCount))
-            {
-                var frame = data.currentFrameCount;
-                var unit_id = unit;
-                if (unit_id <= 200000)
-                {
-                    var name = cdict[unit].name;
-                    msg.AppendLine($"{ToTime(limit - data.currentFrameCount, limit)}:{data.realFrameCount})\t{name}");
-                    src.AppendLine($"autopcr.waitFrame({data.realFrameCount}); autopcr.press(\"{name}\") # lframe {data.currentFrameCount}");
-                }
-                else
-                {
-                    src.AppendLine("# bossub");
-                    msg.AppendLine($"{ToTime(limit - data.currentFrameCount, limit)}:{data.realFrameCount})\tboss");
-                }
-            }
-            src.AppendLine($"autopcr.waitLFrame(5390); autopcr.press(\"暂停\") # lframe {5390}");
-            src.AppendLine(string.Join("\n", msg.ToString().Split('\n').Select(m => $"# {m}")));
-
-            return src.ToString();
+                AutoTimelineLegacyScriptExporter.WriteScriptSet(TimelineData, filePath);
         }
 
         private static void CreateUnitExecTimeExcel(FileInfo newFile)
@@ -861,8 +760,6 @@ namespace ExcelHelper
                 int[] lineColor = new int[3] { 151, 71, 6 };
                 worksheet0.Cells[1, 12, 1, 13].Merge = true;
                 worksheet0.Cells[1, 12].Value = "v" + Application.version;
-                worksheet0.Cells[1, 14].Value = GuildManager.StaticsettingData.GetCurrentPlayerGroup().useLogBarrierNew
-                    .GetDescription();
                 worksheet0.Cells[1, 15].Value = "TPlmt" + MainManager.Instance.PlayerSetting.maxTPUpValue;
                 worksheet0.Cells[2, 12, 2, 13].Merge = true;
                 worksheet0.Cells[2, 12].Value = "角色数据版本";
@@ -892,47 +789,95 @@ namespace ExcelHelper
                 worksheet0.MySetValue(1, 2,
                     MainManager.Instance.GuildBattleData.SettingData.GetCurrentBossDes(), 16, blod: true, backColor: backColotInt_1);
                 worksheet0.Cells[1, 3, 2, 10].Merge = true;
-                TimelineData.timeLineName= TimelineData.timeLineName.Substring(2, 1) == "#" ? TimelineData.timeLineName[4..] : TimelineData.timeLineName[3..];
+                // TimelineData.timeLineName= TimelineData.timeLineName.Substring(2, 1) == "#" ? TimelineData.timeLineName[4..] : TimelineData.timeLineName[3..];
                 worksheet0.MySetValue(1, 3, TimelineData.timeLineName, 16, blod: true, backColor: backColotInt_1);
                 worksheet0.Cells[1, 3, 2, 10].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
                 worksheet0.Cells[3, 2, 5, 2].Merge = true;
                 worksheet0.MySetValue(3, 2, TimelineData.exceptDamage + "w", 14, blod: true, fontColor: new int[3] { 26, 36, 242 }, backColor: backColotInt_1);
                 worksheet0.InsertImage(TimelineData.charImages.Last(), 2, 1, false, 1, 3);
-                worksheet0.MySetValue(6, 2, "等级", blod: true, backColor: backColotInt_2);
-                worksheet0.MySetValue(7, 2, "RANK", blod: true, backColor: backColotInt_2);
-                worksheet0.MySetValue(8, 2, "专1/专2", blod: true, backColor: backColotInt_2);
-                worksheet0.MySetValue(9, 2, "星级", blod: true, backColor: backColotInt_2);
-                worksheet0.MySetValue(10, 2, "武/防/饰", blod: true, backColor: backColotInt_2);
+                int currentLineNum = 5;
+                int titleCurrentLineNum = 6;
+
+                if (MainManager.Instance.UnitRoleDataDic.Count > 0)
+                {
+                    worksheet0.Cells[titleCurrentLineNum, 2, titleCurrentLineNum + 1, 2].Merge = true;
+                    worksheet0.MySetValue(titleCurrentLineNum, 2, "职阶专精", blod: true, backColor: backColotInt_2);
+                    titleCurrentLineNum+=2;
+                }
+                worksheet0.MySetValue(titleCurrentLineNum++, 2, "等级", blod: true, backColor: backColotInt_2);
+                worksheet0.MySetValue(titleCurrentLineNum++, 2, "RANK", blod: true, backColor: backColotInt_2);
+                worksheet0.MySetValue(titleCurrentLineNum++, 2, "专1/专2", blod: true, backColor: backColotInt_2);
+                worksheet0.MySetValue(titleCurrentLineNum++, 2, "星级", blod: true, backColor: backColotInt_2);
+                worksheet0.MySetValue(titleCurrentLineNum++, 2, "武/防/饰", blod: true, backColor: backColotInt_2);
+                worksheet0.MySetValue(titleCurrentLineNum++, 2, "属性等级", blod: true, backColor: backColotInt_2);
+                worksheet0.MySetValue(titleCurrentLineNum, 2, "属性技能", blod: true, backColor: backColotInt_2);
+                worksheet0.Cells[titleCurrentLineNum, 3, titleCurrentLineNum, 7].Merge = true;
+                worksheet0.MySetValue(titleCurrentLineNum++, 3, GuildManager.Instance.GetFinalTalentSkillNodeDescription(), backColor: backColotInt_1);
+                worksheet0.MySetValue(titleCurrentLineNum, 2, "大师技能", blod: true, backColor: backColotInt_2);
+                worksheet0.Cells[titleCurrentLineNum, 3, titleCurrentLineNum, 7].Merge = true;
+                worksheet0.MySetValue(titleCurrentLineNum++, 3, GuildManager.Instance.GetFinalTeamSkillNodeDescription(), backColor: backColotInt_1);
+                if (!GuildManager.Instance.IsGuildBoss)
+                {
+                    for (int i = 0; i < 3; i++)
+                    {
+                        worksheet0.Cells[titleCurrentLineNum + i * 3, 2, titleCurrentLineNum + 2 + i * 3, 2].Merge = true;
+                    }
+                    worksheet0.MySetValue(titleCurrentLineNum, 2, "EX武器", blod: true, backColor: backColotInt_2);
+                    worksheet0.MySetValue(titleCurrentLineNum + 3, 2, "EX防具", blod: true, backColor: backColotInt_2);
+                    worksheet0.MySetValue(titleCurrentLineNum + 6, 2, "EX饰品", blod: true, backColor: backColotInt_2);
+                }
                 int count = 0;
                 foreach (UnitData unitData in playerDatas.playrCharacters)
                 {
-                    worksheet0.Cells[3, 7-count, 5, 7-count].Merge = true;
+                    worksheet0.Cells[3, 7 - count, 5, 7 - count].Merge = true;
                     worksheet0.MySetValue(3, 7 - count, unitData.GetUnitName(), backColor: backColotInt_1);
-                    worksheet0.InsertImage(TimelineData.charImages[count], 2, 6 - count , false,1,3);
-                    worksheet0.MySetValue(6, 7 - count, unitData.GetLevelDescribe(), backColor: backColotInt_1);
-                    worksheet0.MySetValue(7, 7 - count, unitData.GetRankDescribe(), backColor: backColotInt_1);
-                    worksheet0.MySetValue(8, 7 - count, unitData.GetUniqueEqsDescribe(), backColor: backColotInt_1);
-                    worksheet0.MySetValue(9, 7 - count, unitData.rarity , backColor: backColotInt_1);
-                    worksheet0.MySetValue(10, 7 - count, unitData.GetExEquipDescribe(), backColor: backColotInt_1);
+                    worksheet0.InsertImage(TimelineData.charImages[count], 2, 6 - count, false, 1, 3);
+                    if (MainManager.Instance.UnitRoleDataDic.Count > 0)
+                    {
+                        currentLineNum++;
+                        worksheet0.MySetValue(currentLineNum, 7 - count, unitData.RoleMasteryDescribe(), backColor: backColotInt_1);
+                        worksheet0.Cells[currentLineNum, 7 - count, currentLineNum + 1, 7 - count].Merge = true;
+                        worksheet0.Cells[currentLineNum, 7 - count].Style.WrapText = true;
+                        currentLineNum++;
+                    }
+                    currentLineNum++;
+                    worksheet0.MySetValue(currentLineNum++, 7 - count, unitData.GetLevelDescribe(), backColor: backColotInt_1);
+                    worksheet0.MySetValue(currentLineNum++, 7 - count, unitData.GetRankDescribe(), backColor: backColotInt_1);
+                    worksheet0.MySetValue(currentLineNum++, 7 - count, unitData.GetUniqueEqsDescribe(), backColor: backColotInt_1);
+                    worksheet0.MySetValue(currentLineNum++, 7 - count, unitData.rarity, backColor: backColotInt_1);
+                    worksheet0.MySetValue(currentLineNum++, 7 - count, unitData.GetExEquipDescribe(), backColor: backColotInt_1);
+                    worksheet0.MySetValue(currentLineNum++, 7 - count, unitData.TalentLevelDescribe(), backColor: backColotInt_1);
+                    if (!GuildManager.Instance.IsGuildBoss)
+                    {
+                        currentLineNum = currentLineNum = MainManager.Instance.UnitRoleDataDic.Count > 0 ? 15:13;
+                        for (int i = 0; i < 3; i++)
+                        {
+                            worksheet0.Cells[currentLineNum + 1 + i * 3, 7 - count, currentLineNum + 3 + i * 3, 7 - count].Merge = true;
+                            worksheet0.MySetValue(currentLineNum + 1 + i * 3, 7 - count, unitData.GetExEquipName(i), backColor: backColotInt_1);
+                            worksheet0.Cells[currentLineNum + 1 + i * 3, 7 - count].Style.WrapText = true;
+                            worksheet0.InsertImage(BattleUIManager.Instance.imageSaved2[i + count * 3], currentLineNum + i * 3, 6 - count, false, 1, 3);
+                        }
+                    }
                     count++;
+                    currentLineNum = 5;
                 }
+                currentLineNum += MainManager.Instance.UnitRoleDataDic.Count > 0 ? 2 : 0;
+                currentLineNum += GuildManager.Instance.IsGuildBoss ? 9:18;
                 worksheet0.Cells[3, 8, 3, 10].Merge = true;
                 worksheet0.MySetValue(3, 8, "备注", blod: true, backColor: backColotInt_2);
-                worksheet0.Cells[4, 8, 10, 10].Merge = true;
+                worksheet0.Cells[4, 8, currentLineNum - 1, 10].Merge = true;
                 worksheet0.Cells[4, 8, 10, 10].Style.VerticalAlignment = ExcelVerticalAlignment.Top;
                 // worksheet0.InsertImage(TimelineData.charImages.Last(), 2, 7, false,3,8);//boss头像
-                worksheet0.MySetValue(11, 1, "帧数");
-                worksheet0.MySetValue(11, 2, "秒数", blod: true, backColor: backColotInt_2);
-                worksheet0.MySetValue(11, 3, "角色", blod: true, backColor: backColotInt_2);
-                worksheet0.Cells[11, 4, 11, 6].Merge = true;
-                worksheet0.MySetValue(11, 4, "操作", blod: true, backColor: backColotInt_2);
-                worksheet0.MySetValue(11, 7, "伤害", blod: true, backColor: backColotInt_2);
-                worksheet0.MySetValue(11, 8, "ub总伤", blod: true, backColor: backColotInt_2);
-                worksheet0.Cells[11, 9, 11, 10].Merge = true;
-                worksheet0.MySetValue(11, 9, "说明", blod: true, backColor: backColotInt_2);
-
-                int currentLineNum = 12;
-
+                worksheet0.MySetValue(currentLineNum, 1, "帧数");
+                worksheet0.MySetValue(currentLineNum, 2, "秒数", blod: true, backColor: backColotInt_2);
+                worksheet0.MySetValue(currentLineNum, 3, "角色", blod: true, backColor: backColotInt_2);
+                worksheet0.Cells[currentLineNum, 4, currentLineNum, 6].Merge = true;
+                worksheet0.MySetValue(currentLineNum, 4, "操作", blod: true, backColor: backColotInt_2);
+                worksheet0.MySetValue(currentLineNum, 7, "伤害", blod: true, backColor: backColotInt_2);
+                worksheet0.MySetValue(currentLineNum, 8, "ub总伤", blod: true, backColor: backColotInt_2);
+                worksheet0.Cells[currentLineNum, 9, currentLineNum, 10].Merge = true;
+                worksheet0.MySetValue(currentLineNum, 9, "说明", blod: true, backColor: backColotInt_2);
+                currentLineNum++;
                 List<UBDetail> UBList = TimelineData.uBDetails;
                 //UBList.Sort((a, b) => a.UBTime - b.UBTime);
                 var dmglist = GuildCalculator.Instance.dmglist
@@ -945,7 +890,8 @@ namespace ExcelHelper
                 for (int i = 0; i < GuildManager.StaticsettingData.n2; ++i)
                 {
                     var seed = rnd.Next();
-                    FloatWithEx.SetState(seed);
+                    LongWithEx.SetState(seed);
+                    DoubleWithEx.SetState(seed);
 
                     var hash = rnd.Next();
 
@@ -976,7 +922,7 @@ namespace ExcelHelper
                     {
                         while (curline < UBList.Count && UBList[curline].UBTime < time) ++curline;
                         foreach (var (cont, i) in content.Select((cont, i) => (cont, i)))
-                            worksheet0.MySetValue(11 + curline, 14 + i, cont, centre:false);
+                            worksheet0.MySetValue(14 + curline, 14 + i, cont, centre:false);
                         ++curline;
                     }
 
@@ -994,7 +940,7 @@ namespace ExcelHelper
                     {
                         while (curline < UBList.Count && UBList[curline].UBTime < lframe) ++curline;
                         foreach (var (cont, i) in content.Select((cont, i) => (cont, i)))
-                            worksheet0.MySetValue(12 + curline, 12 + i, cont, centre:false);
+                            worksheet0.MySetValue(17 + curline, 12 + i, cont, centre:false);
                         ++curline;
                     }
 
@@ -1016,7 +962,7 @@ namespace ExcelHelper
                     if (a.isBossUB)
                     {
                         worksheet0.Cells[currentLineNum, 3, currentLineNum, 10].Merge = true;
-                        worksheet0.MySetValue(currentLineNum, 3, "BOSS  UB",backColor:backColotInt_1);
+                        worksheet0.MySetValue(currentLineNum, 3, a.enemyData.name, backColor:backColotInt_1);
                     }
                     else
                     {
@@ -1130,12 +1076,13 @@ namespace ExcelHelper
 
                 lineNum++;
                 lineNum++;
+                int kdLineNum = lineNum;
                 worksheet1.Cells[lineNum, 1, lineNum ,5].Merge = true;
                 worksheet1.Cells[lineNum, 1].Style.Font.Size = 16;
                 worksheet1.Cells[lineNum, 1].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
                 worksheet1.Cells[lineNum, 1].Value = "角色UB时间";
                 lineNum++;
-                for(int i = 0; i < playerDatas.playrCharacters.Count; i++)
+                for (int i = 0; i < playerDatas.playrCharacters.Count; i++)
                 {
                     worksheet1.Cells[lineNum, 1 + i].Value = playerDatas.playrCharacters[i].GetUnitName();
                 }
@@ -1157,6 +1104,105 @@ namespace ExcelHelper
                     }
                     count0++;
                     lineNum++;
+                }
+                if (KdExportEnabled)
+                {
+                    worksheet1.Cells[kdLineNum, 8, kdLineNum, 12].Merge = true;
+                    worksheet1.Cells[kdLineNum, 8].Style.Font.Size = 16;
+                    worksheet1.Cells[kdLineNum, 8].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
+                    worksheet1.Cells[kdLineNum, 8].Value = "刀损表";
+                    int kdNum = kdLineNum;
+                    kdLineNum++;
+                    string[] kdHeadNames = new string[4] { "秒数", "帧数", "总伤", "预估总伤" };
+                    for (int i = 0; i < kdHeadNames.Length; i++)
+                    {
+                        worksheet1.Cells[kdLineNum, i + 8].Value = kdHeadNames[i];
+                    }
+                    kdLineNum++;
+                    double totalUBDamage = 0;
+                    double globalTotalDamage = TimelineData.totalDamage;
+                    string mergeDamageText = "";
+                    for (int i = MyGameCtrl.Instance.tempData.SettingData.limitTime; i >= 21; i--)
+                    {
+                        int frame = i * 60 - 2;
+                        bool dead = false;
+
+                        if (TimelineData.allUnitHPDic.Count == 0)
+                        {
+                            dead = true;
+                        }
+
+                        // 秒数
+                        worksheet1.Cells[kdLineNum, 8].Value = i;
+                        // 帧数
+                        worksheet1.Cells[kdLineNum, 9].Value = frame;
+
+                        // 总伤
+                        string totalDamageText = "0w";
+                        if (TimelineData.allUnitHPDic.Count > 0)
+                        {
+                            var hpDataList = TimelineData.allUnitHPDic.First().Value;
+                            if (hpDataList.Count > 0)
+                            {
+                                ValueChangeData initialHp = hpDataList[0];
+                                ValueChangeData currentData = hpDataList.FindLast(data => data.xValue <= frame);
+                                double totalDamage = currentData != null ? initialHp.yValue - currentData.yValue : 0;
+                                totalDamageText = Math.Round(totalDamage / 10000.0) + "w";
+                            }
+                        }
+                        worksheet1.Cells[kdLineNum, 10].Value = dead ? "/" : totalDamageText;
+
+                        // 剩余UB
+                        List<string> combinedTexts = new List<string>();
+                        totalUBDamage = 0;
+                        if (BattleManager.Instance.IsSkillReady.ContainsKey(frame))
+                        {
+                            foreach (var unit in BattleManager.Instance.IsSkillReady[frame])
+                            {
+                                var unitId = unit.Key;
+                                var isSkillReady = unit.Value;
+                                if (isSkillReady)
+                                {
+                                    if (TimelineData.uBDetails != null)
+                                    {
+                                        var ubDetail = TimelineData.uBDetails.Find(ub => ub != null && ub.unitData != null && ub.unitData.unitId == unitId && ub.UBTime > frame);
+                                        string unitName = MainManager.Instance.GetUnitNickName(unitId);
+                                        if (ubDetail != null)
+                                        {
+                                            string damageText = Math.Round(ubDetail.totalDamage / 10000.0) + "w";
+                                            combinedTexts.Add($"{damageText}({unitName})");
+                                            totalUBDamage += ubDetail.totalDamage;
+                                        }
+                                        else
+                                        {
+                                            combinedTexts.Add($"无({unitName})");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        string remainingDamageText = string.Join(" + ", combinedTexts);
+
+                        // 预估总伤 = 总伤 + 剩余UB
+                        double currentTotalDamage = 0;
+                        if (double.TryParse(totalDamageText.Replace("w", ""), out double damageValue))
+                        {
+                            currentTotalDamage = damageValue * 10000;
+                        }
+                        double combinedDamage = currentTotalDamage + totalUBDamage;
+                        double present = 100.0 * combinedDamage / globalTotalDamage;
+                        string combinedDamageText = Math.Round(combinedDamage / 10000.0) + "w";
+
+                        string estimatedTotalDamage = dead ? "/" : string.IsNullOrEmpty(remainingDamageText) ?
+                            $"{combinedDamageText}" :
+                            $"{combinedDamageText}={totalDamageText}+{remainingDamageText}"; ;
+
+                        mergeDamageText += mergeDamageText == "" ? $"{i}秒={combinedDamageText}" : $"、{i}秒={estimatedTotalDamage}";
+
+                        worksheet1.Cells[kdNum, 13].Value = mergeDamageText;
+                        worksheet1.Cells[kdLineNum, 11].Value = $"({present:F2}%){estimatedTotalDamage}";
+                        kdLineNum++;
+                    }
                 }
                 ExcelWorksheet worksheet2 = package.Workbook.Worksheets.Add("技能循环");
                 lineNum = 1;
@@ -1299,19 +1345,19 @@ namespace ExcelHelper
                     //detailAlong = 1;
                     //detailBlong = 2;
                     worksheet3.Cells[lineNum, 1].Value = "逻辑帧";
-                    worksheet3.Cells[lineNum, 2].Value = "渲染帧";
-                    worksheet3.Cells[lineNum, 3, lineNum, 3 + charLong0 - 1].Merge = true;
-                    worksheet3.Cells[lineNum, 3].Value = enemyData.detailData.unit_name;
-                    worksheet3.Cells[lineNum, 3].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
+                    // worksheet3.Cells[lineNum, 2].Value = "渲染帧";
+                    worksheet3.Cells[lineNum, 2, lineNum, 2 + charLong0 - 1].Merge = true;
+                    worksheet3.Cells[lineNum, 2].Value = enemyData.detailData.unit_name;
+                    worksheet3.Cells[lineNum, 2].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
                     if (detailType < 4||detailType==6)
                     {
                         for (int i = 0; i < 5; i++)
                         {
                             if (i < playerDatas.playrCharacters.Count)
                             {
-                                worksheet3.Cells[lineNum, 3 + charLong0 * (i + 1), lineNum, 3 + charLong0 * (i + 2) - 1].Merge = true;
-                                worksheet3.Cells[lineNum, 3 + charLong0 * (i + 1)].Value = playerDatas.playrCharacters[i].GetUnitName();
-                                worksheet3.Cells[lineNum, 3 + charLong0 * (i + 1)].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
+                                worksheet3.Cells[lineNum, 2 + charLong0 * (i + 1), lineNum, 2 + charLong0 * (i + 2) - 1].Merge = true;
+                                worksheet3.Cells[lineNum, 2 + charLong0 * (i + 1)].Value = playerDatas.playrCharacters[i].GetUnitName();
+                                worksheet3.Cells[lineNum, 2 + charLong0 * (i + 1)].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
                             }
                         }
                     }
@@ -1320,13 +1366,13 @@ namespace ExcelHelper
                     int currentFream0 = 0;
                     foreach (var timeData in timedata)
                     {
-                        int pos = 3 + charLong0 * timeData.idx;
+                        int pos = 2 + charLong0 * timeData.idx;
                         //if (timeData.frame != currentFream0)
                         //{
                             lineNum++;
                             currentFream0 = timeData.frame;
                             worksheet3.Cells[lineNum, 1].Value = timeData.frame;
-                            worksheet3.Cells[lineNum, 2].Value = timeData.realFrameCount;
+                            // worksheet3.Cells[lineNum, 2].Value = timeData.realFrameCount;
                         //}
                         //worksheet2.Cells[lineNum, pos].Value = timeData.describeA;//.Replace(/<[^>] +>/ g, "");
                         worksheet3.Cells[lineNum, pos].Value = (detailType==2||detailType==6)?timeData.valueA:timeData.valueB;
@@ -1349,6 +1395,93 @@ namespace ExcelHelper
                 MyAction0("Boss防御", "Boss防御变化", 4);
                 MyAction0("Boss魔防", "Boss魔防变化", 5);
                 MyAction0("角色伤害统计", "角色伤害统计", 6,1,1,0);
+                ExcelWorksheet worksheet6 = package.Workbook.Worksheets.Add("技能总伤");
+                worksheet6.Cells.Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
+                worksheet6.Cells.Style.VerticalAlignment = ExcelVerticalAlignment.Center;
+                lineNum = 1;
+                int roleCount = playerDatas.playrCharacters.Count;
+                int totalColumns = Math.Max(1, roleCount * 3);
+                worksheet6.Cells[lineNum, 1, lineNum, totalColumns].Merge = true;
+                worksheet6.Cells[lineNum, 1].Style.Font.Size = 16;
+                worksheet6.Cells[lineNum, 1].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
+                worksheet6.Cells[lineNum, 1].Value = "角色技能总伤";
+                lineNum++;
+
+                Dictionary<int, List<UnitSkillExecData>> allSkillExecDic = TimelineData.allUnitSkillExecDic ?? new Dictionary<int, List<UnitSkillExecData>>();
+                Dictionary<int, List<ValueChangeData>> allHpDic = TimelineData.allUnitHPDic ?? new Dictionary<int, List<ValueChangeData>>();
+                Dictionary<int, List<UnitSkillExecData>> playerSkillMap = new Dictionary<int, List<UnitSkillExecData>>();
+                Dictionary<int, List<ValueChangeData>> damageBySource = allHpDic
+                    .Where(kv => kv.Value != null)
+                    .SelectMany(kv => kv.Value)
+                    .Where(d => d != null && d.damage > 0)
+                    .GroupBy(d => d.source)
+                    .ToDictionary(g => g.Key, g => g.OrderBy(d => d.xValue).ToList());
+                int maxSkillRows = 0;
+                for (int i = 0; i < roleCount; i++)
+                {
+                    int unitId = playerDatas.playrCharacters[i].unitId;
+                    List<UnitSkillExecData> skillRows = allSkillExecDic.TryGetValue(unitId, out var rawSkills)
+                        ? rawSkills.OrderBy(s => s.startTime).ToList()
+                        : new List<UnitSkillExecData>();
+                    playerSkillMap[unitId] = skillRows;
+                    if (skillRows.Count > maxSkillRows)
+                    {
+                        maxSkillRows = skillRows.Count;
+                    }
+                }
+
+                for (int i = 0; i < roleCount; i++)
+                {
+                    int col = 1 + i * 3;
+                    worksheet6.Cells[lineNum, col, lineNum, col + 2].Merge = true;
+                    worksheet6.Cells[lineNum, col].Value = playerDatas.playrCharacters[i].GetUnitName();
+                    worksheet6.Cells[lineNum, col].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
+                    worksheet6.Cells[lineNum + 1, col].Value = "帧数";
+                    worksheet6.Cells[lineNum + 1, col + 1].Value = "技能名";
+                    worksheet6.Cells[lineNum + 1, col + 2].Value = "总伤害";
+                    worksheet6.Column(col).Width = 10;
+                    worksheet6.Column(col + 1).Width = 24;
+                    worksheet6.Column(col + 2).Width = 14;
+                }
+                lineNum += 2;
+                for (int rowIndex = 0; rowIndex < maxSkillRows; rowIndex++)
+                {
+                    for (int i = 0; i < roleCount; i++)
+                    {
+                        int unitId = playerDatas.playrCharacters[i].unitId;
+                        if (!playerSkillMap.TryGetValue(unitId, out var skillRows) || rowIndex >= skillRows.Count)
+                        {
+                            continue;
+                        }
+
+                        UnitSkillExecData currentSkill = skillRows[rowIndex];
+                        int startFrame = currentSkill.startTime;
+                        int endFrame = rowIndex + 1 < skillRows.Count ? skillRows[rowIndex + 1].startTime : int.MaxValue;
+                        long totalDamage = 0;
+                        if (damageBySource.TryGetValue(unitId, out var sourceDamages))
+                        {
+                            bool hasSkillTag = sourceDamages.Any(d => d.skillId != 0);
+                            foreach (var damage in sourceDamages)
+                            {
+                                if (damage.xValue < startFrame || damage.xValue >= endFrame)
+                                {
+                                    continue;
+                                }
+
+                                if (!hasSkillTag || damage.skillId == currentSkill.skillID)
+                                {
+                                    totalDamage += damage.damage;
+                                }
+                            }
+                        }
+
+                        int col = 1 + i * 3;
+                        worksheet6.Cells[lineNum + rowIndex, col].Value = startFrame;
+                        worksheet6.Cells[lineNum + rowIndex, col + 1].Value =
+                            string.IsNullOrWhiteSpace(currentSkill.skillName) ? currentSkill.skillID.ToString() : currentSkill.skillName;
+                        worksheet6.Cells[lineNum + rowIndex, col + 2].Value = totalDamage;
+                    }
+                }
                 ExcelWorksheet worksheet4 = package.Workbook.Worksheets.Add("savePage");
                 lineNum = 1;
                 worksheet4.Cells[lineNum, 1, lineNum, 20].Merge = true;
@@ -1443,7 +1576,7 @@ namespace ExcelHelper
                     {
                         foreach(var data1 in data0.Value)
                         {
-                            timeLines.Add(new TimeLineDataA(Mathf.RoundToInt(data1.xValue), data0.Key, idx,"", data1.describe,valueA:(int)data1.yValue, realFrameCount: data1.realFrameCount));
+                            timeLines.Add(new TimeLineDataA(Mathf.RoundToInt(data1.xValue), data0.Key, idx,"", data1.describe,valueA:(long)data1.yValue, realFrameCount: data1.realFrameCount));
                         }
                         idx++;
                     }
@@ -1607,7 +1740,8 @@ namespace ExcelHelper
 
         public static ExcelPicture InsertImage(this ExcelWorksheet worksheet, byte[] imageBytes, int rowNum, int columnNum, bool autofit, int widthCount,int hightCount)
         {
-#if PLATFORM_ANDROID
+#if UNITY_5_3_OR_NEWER
+#if PLATFORM_ANDROID || UNITY_EDITOR_OSX || UNITY_STANDALONE_OSX
             return null;
 #else
             using (var image = (new MemoryStream(imageBytes)))
@@ -1643,51 +1777,43 @@ namespace ExcelHelper
                 return picture;
             }
 #endif
+#else
+            return null;
+#endif
         }
-        /*
-        /// <summary>
-        /// 获取自适应调整后的图片尺寸
-        /// </summary>
-        /// <param name="image"></param>
-        /// <param name="cellColumnWidthInPix"></param>
-        /// <param name="cellRowHeightInPix"></param>
-        /// <returns>item1:调整后的图片宽度; item2:调整后的图片高度</returns>
-        /// 
-        private static Tuple<int, int> GetAdjustImageSize(Image image, int cellColumnWidthInPix, int cellRowHeightInPix)
+        public static void CreateAutoSaveExcel(GuildTimelineData timelineData, FileInfo newFile)
         {
-            int imageWidthInPix = image.Width;
-            int imageHeightInPix = image.Height;
-            //调整图片尺寸,适应单元格
-            int adjustImageWidthInPix;
-            int adjustImageHeightInPix;
-            if (imageHeightInPix * cellColumnWidthInPix > imageWidthInPix * cellRowHeightInPix)
+            TimelineData = timelineData;
+            using (ExcelPackage package = new ExcelPackage(newFile))
             {
-                //图片高度固定,宽度自适应
-                adjustImageHeightInPix = cellRowHeightInPix;
-                double ratio = (1.0) * adjustImageHeightInPix / imageHeightInPix;
-                adjustImageWidthInPix = (int)(imageWidthInPix * ratio);
+                ExcelWorksheet worksheet = package.Workbook.Worksheets.Add("savePage");
+                int lineNum = 1;
+                worksheet.Cells[lineNum, 1, lineNum, 20].Merge = true;
+                worksheet.Cells[lineNum, 1].Style.Font.Size = 16;
+                worksheet.Cells[lineNum, 1].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
+                worksheet.Cells[lineNum, 1].Value = "存档数据页，请勿修改此页面的任何数据，否则无法导入！";
+                lineNum++;
+                string TimeLineDataStr = JsonConvert.SerializeObject(TimelineData);
+                string hideData = MainManager.EncryptDES(TimeLineDataStr);
+                worksheet.Cells[lineNum, 1, lineNum, 20].Merge = true;
+                worksheet.Cells[lineNum, 1].Style.Font.Size = 12;
+                worksheet.Cells[lineNum, 1].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
+                worksheet.Cells[lineNum, 1].Value = hideData;
+                package.Save();
             }
-            else
-            {
-                //图片宽度固定,高度自适应
-                adjustImageWidthInPix = cellColumnWidthInPix;
-                double ratio = (1.0) * adjustImageWidthInPix / imageWidthInPix;
-                adjustImageHeightInPix = (int)(imageHeightInPix * ratio);
-            }
-            return new Tuple<int, int>(adjustImageWidthInPix, adjustImageHeightInPix);
-        }*/
+        }
     }
     public struct TimeLineDataA
     {
         public int frame;
         public int unitid;
         public int idx;
-        public int valueA;
-        public float valueB;
+        public long valueA;
+        public double valueB;
         public string describeA;
         public string describeB;
         public int realFrameCount;
-        public TimeLineDataA(int frame, int unitid,int idx, string describeA, string describeB,int valueA = 0,float valueB = 0,int realFrameCount=0)
+        public TimeLineDataA(int frame, int unitid,int idx, string describeA, string describeB,long valueA = 0,double valueB = 0,int realFrameCount=0)
         {
             this.frame = frame;
             this.unitid = unitid;

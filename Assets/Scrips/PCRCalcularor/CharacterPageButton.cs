@@ -12,12 +12,13 @@ using UnityEngine.UI;
 using static UnityEngine.UI.CanvasScaler;
 using Debug = UnityEngine.Debug;
 using eStateIconType = Elements.eStateIconType;
+using UnityEngine.EventSystems;
 
 namespace PCRCaculator
 {
 
 
-    public class CharacterPageButton : MonoBehaviour
+    public class CharacterPageButton : MonoBehaviour, IPointerClickHandler
     {
         private static readonly Color grayColor = Color.gray; 
         public enum ButtonType { typeA = 0, typeB = 1 ,typeC = 2,typeD=3}//按钮样式，A-长条，B-图标,C-战斗场景用角色状态图标,D-截图用
@@ -29,9 +30,14 @@ namespace PCRCaculator
         public Image characterImage;
         public List<Sprite> backgrounds;//0-4
         public static List<Sprite> backgrounds1;
-        public Image characterPositionImage_B;
+        public Image roleImage;
         public List<Sprite> positionSprites_B;//0-2
+        public List<Sprite> talentSprites;//0-4火水风光暗
+        public List<Sprite> talentSprites2;//0-4火水风光暗
+        public List<Sprite> roleSprites;//1-7
+        public Image characterTalentImage;
         public Image backImage;
+        public Image connectRankIcon;
         public Slider HPSlider;
         public Slider MaxHPSlider;
         public Slider TPSlider;
@@ -44,7 +50,6 @@ namespace PCRCaculator
         public Vector3 buffUIAddPos;
         public SkillUI skillUI;
         public RectTransform ScreenShotTrans;
-        public Toggle isFav;
         private UnitCtrl owner2;
         private BattleUIManager uIManager;
         //private List<eStateIconType> currentBuffs = new List<eStateIconType>();
@@ -52,6 +57,10 @@ namespace PCRCaculator
 
         public Dictionary<eStateIconType, BattleBuffUI>
             battleBuffUIDic = new Dictionary<eStateIconType, BattleBuffUI>();
+        public System.Action<int> OnRightClick;
+        private int currentUnitId;
+        private bool dead = false;
+        public CharacterDetailManager characterDetailManager;
 
         public void Awake()
         {
@@ -70,6 +79,7 @@ namespace PCRCaculator
                 backgrounds1.Add(sprites["AtlasPromotionFrame_orange"]);
                 backgrounds1.Add(sprites["AtlasPromotionFrame_vivid_blue"]);
                 backgrounds1.Add(sprites["AtlasPromotionFrame_pink"]);
+                backgrounds1.Add(sprites["AtlasPromotionFrame_lime_green"]);
             }
         }
 
@@ -81,7 +91,13 @@ namespace PCRCaculator
         {
             if (unitid >= 200000 || unitid <= 0)
             {
+                if (connectRankIcon != null)
+                {
+                    connectRankIcon.gameObject.SetActive(false);
+                }
                 stars.SetStars(-1);
+                characterTalentImage.SetActive(false);
+                roleImage.gameObject.SetActive(false);
                 if (buttonType == ButtonType.typeA)
                 {
                     levelText.text = "";
@@ -89,18 +105,32 @@ namespace PCRCaculator
                 else if (buttonType == ButtonType.typeB)
                 {
                     levelText_B.text = "";
-                    if (characterPositionImage_B != null)
+                    if (characterTalentImage != null)
                     {
-                        characterPositionImage_B.gameObject.SetActive(false);
+                        characterTalentImage.gameObject.SetActive(false);
+                        roleImage.gameObject.SetActive(false);
                     }
                 }
                 backImage.sprite = backgrounds1[0];
-                characterImage.sprite = sprite;
-                if(unitid/100000!=4)
-                return;
+                ABExTool.SetSprite(characterImage, (Sprite)null);
+                currentUnitId = unitid;
+                if (unitid / 100000 != 4)
+                    return;
             }
             UnitData data = MainManager.Instance.unitDataDic.TryGetValue(unitid, out UnitData unitData) ? unitData : new UnitData(unitid,1);
             SetButton(data);
+        }
+
+        /// <summary>
+        /// 角色头像（typeB/C/D）用的图标 id：普通角色按星级挑 +30/+60，敌人直接用自身 prefab。
+        /// 抽出来是为了让选人界面能提前预热图标包。
+        /// </summary>
+        public static int GetCharacterIconId(UnitData data)
+        {
+            int prefab = data.PrefabId;
+            if (data.unitId == UnitData.JitaUnitId && data.rarity == 6)
+                return UnitData.JitaSixStarIconId;
+            return prefab >= 200000 ? prefab : (data.rarity >= 6 ? prefab + 60 : prefab + 30);
         }
 
         /// <summary>
@@ -109,34 +139,53 @@ namespace PCRCaculator
         /// <param name="data">角色详情</param>
         public void SetButton(UnitData data)
         {
-            int unitid = data.unitId;
-            if (unitid == 0) return; // XXX: temp fix
-            int charid = data.rarity >= 3 ? unitid + 30 : unitid + 10;
-            if (unitid >= 400000)
-            {
-                charid = unitid + 30;
-            }
+            int prefab = data.PrefabId;
+            int displayPrefab = UnitData.GetDisplayPrefabId(data);
+            if (prefab == 0) return; // XXX: temp fix
+            // int charid = data.rarity >= 3 ? prefab + 30 : prefab + 10;
+            // if (prefab >= 400000)
+            // {
+            //     charid = prefab + 30;
+            // }
             //string path = "";
-            Sprite sprite = null;
             if (buttonType == ButtonType.typeA)
             {
                 //path = "pictures/unit_plate_" + charid;
-                sprite = ABExTool.GetSprites(ABExTool.SpriteType.角色长条, unitid);
+                ABExTool.SetSprite(characterImage, ABExTool.SpriteType.角色长条, displayPrefab);
             }
-            else if (buttonType == ButtonType.typeB || buttonType == ButtonType.typeC||buttonType== ButtonType.typeD)
+            else if (buttonType == ButtonType.typeB || buttonType == ButtonType.typeC || buttonType == ButtonType.typeD)
             {
                 //path = "charicons/fav_push_notif_" + unitid;
-                int iconUnitid = unitid >= 200000 ? unitid : data.rarity >= 6 ? unitid + 60 : unitid + 30;
-
-
-        sprite = ABExTool.GetSprites(ABExTool.SpriteType.角色图标, iconUnitid);
+                int iconUnitid = GetCharacterIconId(data);
+                ABExTool.SetSprite(characterImage, ABExTool.SpriteType.角色图标, iconUnitid);
             }
             //Sprite sprite = MainManager.LoadSourceSprite(path);
             //if (sprite != null)
             //{
             //   characterImage.sprite = MainManager.LoadSourceSprite(path);
             //}
-            characterImage.sprite = sprite;
+            int unitid = data.unitId;
+            currentUnitId = unitid;
+            if (unitid <= 200000 && MainManager.Instance.UnitRarityDic.TryGetValue(unitid, out var rarityData) && rarityData.detailData.talent_id.Count > 0)
+            {
+                characterTalentImage.SetActive(true);
+                if (rarityData.detailData.unit_role_id != 0)
+                {
+                    roleImage.SetActive(true);
+                    characterTalentImage.sprite = talentSprites2[rarityData.detailData.talent_id.First() - 1]; // may be multiple ? such as 407701
+                    roleImage.sprite = roleSprites[rarityData.detailData.unit_role_id - 1];
+                }
+                else
+                {
+                    roleImage.SetActive(false);
+                    characterTalentImage.sprite = talentSprites[rarityData.detailData.talent_id.First() - 1]; // may be multiple ? such as 407701
+                }
+            }
+            else
+            {
+                roleImage.SetActive(false);
+                characterTalentImage.SetActive(false);
+            }
             RefreshData(data);
         }
 
@@ -145,6 +194,10 @@ namespace PCRCaculator
         public void RefreshData(UnitData data)
         {
             int unitid = data.unitId;
+            if (connectRankIcon != null)
+            {
+                connectRankIcon.gameObject.SetActive(data.connectRank > 0);
+            }
 
             // if (data.GetHashCode() == current) return;
 
@@ -188,24 +241,13 @@ namespace PCRCaculator
             {
                 backtype = 8;
             }
-            else
+            else if (data.rank <= 39)
             {
                 backtype = 9;
             }
-            if (isFav != null)
+            else
             {
-                if (GuildManager.Instance.SettingData.isFavEnabled)
-                {
-                    isFav.gameObject.SetActive(true);
-
-                    isFav.onValueChanged.RemoveAllListeners();
-                    isFav.onValueChanged.AddListener(value => OnFavToggleChanged(value, data));
-                    isFav.isOn = data.fav;
-                }
-                else
-                {
-                    isFav.gameObject.SetActive(false);
-                }
+                backtype = 10;
             }
             backImage.sprite = backgrounds1[backtype < backgrounds1.Count ? backtype : (backgrounds1.Count - 1)];
             if (buttonType == ButtonType.typeA)
@@ -222,8 +264,20 @@ namespace PCRCaculator
                     levelText_B.text = "" + Mathf.RoundToInt(rarityData.GetPowerValue(data));
                     if (showPosition)
                     {
-                        PositionType k = rarityData.unitPositionType;
-                        characterPositionImage_B.sprite = positionSprites_B[(int)k];
+                        if (rarityData.detailData.unit_role_id != 0)
+                        {
+                            roleImage.SetActive(true);
+                            characterTalentImage.sprite = talentSprites2[rarityData.detailData.talent_id.First() - 1]; // may be multiple ? such as 407701
+                            roleImage.sprite = roleSprites[rarityData.detailData.unit_role_id - 1];
+                        }
+                        else
+                        {
+                            roleImage.SetActive(false);
+                            characterTalentImage.SetActive(true);
+                            characterTalentImage.sprite = talentSprites[rarityData.detailData.talent_id.First() - 1]; // may be multiple ? such as 407701
+                        }
+                        // PositionType k = rarityData.unitPositionType;
+                        // characterTalentImage.sprite = talentSprites[(int)k];
                     }
                 }
                 else
@@ -268,9 +322,13 @@ namespace PCRCaculator
         {
             HPSlider.value = normalizedHPRate;
             hpPercent.text = $"{(int)(10000 * normalizedHPRate) / 10000f:P2}";
-            if (normalizedHPRate <= 0)
+            if (normalizedHPRate <= 0 && !dead)
             {
                 SetDie();
+            }
+            else if (normalizedHPRate > 0 && dead)
+            {
+                SetAlive();
             }
         }
         public void SetMaxHP(float normalizedMaxHPRate)
@@ -295,6 +353,7 @@ namespace PCRCaculator
         {
             characterImage.color = Color.white;
             backImage.color = Color.white;
+            dead = false;
             stars.SetStarColor(Color.white);
         }
     
@@ -302,7 +361,8 @@ namespace PCRCaculator
         {
             characterImage.color = grayColor;
             backImage.color = grayColor;
-            TPSlider.value = 0;
+            dead = true;
+            // TPSlider.value = 0;
             stars.SetStarColor(grayColor);
         }
 
@@ -339,7 +399,7 @@ namespace PCRCaculator
             RefreshBattleBuffUIs();
         }
 
-        public void SetAbnormalIcons(UnitCtrl unitCtrl, eStateIconType stateIconType_2, bool enable,float stayTime = 90,string describe = "???",
+        public void SetAbnormalIcons(UnitCtrl unitCtrl, eStateIconType stateIconType_2, bool enable,double stayTime = 90,string describe = "???",
             object extraKey = null)
         {
             if (SetAbnormalIconsCounter.ContainsKey(stateIconType_2))
@@ -360,6 +420,11 @@ namespace PCRCaculator
                 if (!value2)
                     return;
             }
+            if (stayTime >= 90 && BattleUIManager.Instance.ShowBuffDic.TryGetValue(eStateIconType.EVERLAST_BUFF, out bool value3))
+            {
+                if (!value3)
+                    return;
+            }
 
             extraKey = extraKey ?? describe;
             if (enable)
@@ -367,7 +432,7 @@ namespace PCRCaculator
                 GameObject a = Instantiate(buffUIPrefab);
                 a.transform.SetParent(buffUIParent,false);
                 BattleBuffUI buffUI = a.GetComponent<BattleBuffUI>();
-                buffUI.Init(uIManager.GetAbnormalIconSprite((Battle.eStateIconType)(int)stateIconType_2),stateIconType_2,stayTime,describe,RemoveBuffIcon);
+                buffUI.Init(uIManager.GetAbnormalIconSprite((Battle.eStateIconType)(int)stateIconType_2),stateIconType_2, (float)stayTime, describe,RemoveBuffIcon);
                 buffUI.key = extraKey;
                 battleBuffUIs.Add(buffUI);
                 RefreshBattleBuffUIs();
@@ -375,11 +440,11 @@ namespace PCRCaculator
             else
             {
                 int idx = 0;
-                if (stateIconType_2 == eStateIconType.SLOW || stateIconType_2 == eStateIconType.HASTE)
-                {
-                    idx = battleBuffUIs.FindIndex(a => a.stateIconType == eStateIconType.SLOW || a.stateIconType == eStateIconType.HASTE);
-                }
-                else
+                // if (stateIconType_2 == eStateIconType.SLOW || stateIconType_2 == eStateIconType.HASTE)
+                // {
+                    // idx = battleBuffUIs.FindIndex(a => a.stateIconType == eStateIconType.SLOW || a.stateIconType == eStateIconType.HASTE);
+                // }
+                // else
                 {
                     idx = battleBuffUIs.FindIndex(
                     a => a.key == extraKey);
@@ -408,6 +473,25 @@ namespace PCRCaculator
                 RefreshBattleBuffUIs();
             }
         }
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (eventData.button == PointerEventData.InputButton.Right)
+            {
+                OnRightClick?.Invoke(currentUnitId);
+                HandleRightClick(currentUnitId);
+            }
+        }
+        private void HandleRightClick(int unitId)
+        {
+#if UNITY_5_3_OR_NEWER
+            if (characterDetailManager != null)
+            {
+                CharacterDetailManager a = Instantiate(characterDetailManager);
+                a.transform.SetParent(BaseBackManager.Instance.latestUIback.transform, false);
+                a.SetId(unitId);
+            }
+#endif
+        }
         public void ShowContinousPress(bool show)
         {
             levelText.gameObject.SetActive(show);
@@ -423,63 +507,5 @@ namespace PCRCaculator
                 yield return 0;
             backImage.gameObject.SetActive(true);
         }
-    public void OnFavToggleChanged(bool value, UnitData data)
-    {
-        data.fav = value;
-        MainManager.Instance.SaveUnitData();
     }
-    /*public void SetAbnormalIcons(UnitCtrl unitCtrl, eStateIconType stateIconType, bool enable)
-    {
-        Debug.LogError("改方法已经过时！");
-        if (stateIconType == eStateIconType.NONE)
-        {
-            Refresh();
-            return;
-        }
-        if (currentBuffs.Contains(stateIconType))
-        {
-            currentBuffs.Remove(stateIconType);
-        }
-        if (enable)
-        {
-            currentBuffs.Add(stateIconType);
-        }
-        Refresh();
-    }*/
-    /*public void SetAbnormalIcons_2(Elements.UnitCtrl unitCtrl, Elements.eStateIconType stateIconType_2, bool enable)
-    {
-        eStateIconType stateIconType = (eStateIconType)(int)stateIconType_2;
-        if (stateIconType == eStateIconType.NONE)
-        {
-            Refresh();
-            return;
-        }
-        if (currentBuffs.Contains(stateIconType))
-        {
-            currentBuffs.Remove(stateIconType);
-        }
-        if (enable)
-        {
-            currentBuffs.Add(stateIconType);
-        }
-        Refresh();
-    }*/
-    /*private void Refresh()
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            if (i < currentBuffs.Count)
-            {
-                abnormalIcons[i].sprite = uIManager.GetAbnormalIconSprite(currentBuffs[i]);
-                abnormalIcons[i].gameObject.SetActive(true);
-            }
-            else
-            {
-                abnormalIcons[i].sprite = null;
-                abnormalIcons[i].gameObject.SetActive(false);
-            }
-        }
-    }*/
-
-  }
 }

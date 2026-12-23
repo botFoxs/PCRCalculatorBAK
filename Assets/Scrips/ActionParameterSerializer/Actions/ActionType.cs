@@ -83,6 +83,14 @@ namespace ActionParameterSerializer.Actions
         effectAction = 94,
         spyAction = 95,
         changeEnergyFieldAction = 96,
-        changeEnergyByDamageAction = 97
+        changeEnergyByDamageAction = 97,
+        enchantTrigger = 111,
+        addAbnormalEffectTime = 112,
+        forceChangeSpeed = 117,
+        guts = 118,
+        hpLowerLimit = 122,
+        talentBonusEnhanceBuffDebuff = 126,
+        transcendDamage = 132,
+        enchantUbTriggerSeal = 133
     }
 }

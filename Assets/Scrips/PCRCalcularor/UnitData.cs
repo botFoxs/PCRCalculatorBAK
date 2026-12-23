@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.Serialization;
 using ActionParameterSerializer;
 using Elements;
 using ExcelDataReader.Log;
@@ -21,6 +22,51 @@ using eTargetAssignment = PCRCaculator.Battle.eTargetAssignment;
 namespace PCRCaculator
 {
     public enum PositionType { frount = 0, middle = 1, backword = 2 }//站位，前中后
+
+    public static class ExtraEquipDefine
+    {
+        public enum ePriorityItemType
+        {
+            ENHANCE_PT_ITEM,
+            EXTRA_EQUIP
+        }
+
+        public enum eEquipType
+        {
+            NORMAL,
+            CLAN_BATTLE,
+            MAX
+        }
+
+        public enum eSearchFilterType
+        {
+            NONE,
+            ITEM_LIST,
+            RECOMMENDED_ENHANCE,
+            RECOMMENDED_RECYCLE,
+            AUTO_RECYCLE,
+            ENHANCE_FILTER,
+            SHOP_FILTER
+        }
+
+        public enum eSlotCategory
+        {
+            WEAPON,
+            ARMOR,
+            ACCESSORY
+        }
+
+        public static bool IsRateParam(eParamType _param)
+		{
+			if (_param == eParamType.NONE || (uint)(_param - 8) <= 9u)
+			{
+				return false;
+			}
+			return true;
+		}
+
+	}
+
     /// <summary>
     /// 角色基础面板数据，数据由数据库中的unit_rarity表以及其他类生成~
     /// </summary>
@@ -72,7 +118,7 @@ namespace PCRCaculator
             {
                 result += BaseData.CeilToInt(value3.CalcUniqueValue(a.uniqueEqLv));
             }
-            if (a.uniqueEq2Lv > 0 && unitId <= 200000 && MainManager.Instance.UniqueEquipment2DataDic.TryGetValue(a.unitId, out var value4))
+            if (a.uniqueEq2Lv >= 0 && unitId <= 200000 && MainManager.Instance.UniqueEquipment2DataDic.TryGetValue(a.unitId, out var value4))
             {
                 result += BaseData.CeilToInt(value4.CalcUniqueValue(a.uniqueEq2Lv));
             }
@@ -154,7 +200,7 @@ namespace PCRCaculator
                 {
                     Debug.LogError("角色id不匹配！" + a.unitId + "!=" + unitId);
                 }
-                if (a.rarity > raritydatas.Count||a.rarity<=0)
+                if (a.rarity > raritydatas.Count || a.rarity <= 0)
                 {
                     a.rarity = 5;
                 }
@@ -182,7 +228,7 @@ namespace PCRCaculator
                         {
                             continue;
                         }
-                        int rankid = a.rank<=rankData.rankEquipments.Count? rankData.rankEquipments[a.rank - 1][i]:999999;
+                        int rankid = a.rank <= rankData.rankEquipments.Count ? rankData.rankEquipments[a.rank - 1][i] : 999999;
                         if (MainManager.Instance.EquipmentDic.TryGetValue(rankid, out var equipmentData))
                         {
                             d1 += equipmentData.GetEquipmentData(a.equipLevel[i]);
@@ -198,7 +244,7 @@ namespace PCRCaculator
                     }
                 }
                 //计算专武2加成
-                if (a.uniqueEq2Lv > 0 && unitId <= 200000)
+                if (a.uniqueEq2Lv >= 0 && unitId <= 200000)
                 {
                     if (MainManager.Instance.UniqueEquipment2DataDic.TryGetValue(a.unitId, out var equipmentData))
                     {
@@ -243,34 +289,79 @@ namespace PCRCaculator
                 result += BaseData.Round(d1);
 
 
-                d1 = MainManager.Instance.rbs.TryGetValue((a.unitId, a.rank), out var val) ? val.GetBaseData() : new BaseData();
-                
+                d1 = MainManager.Instance.Rbs.TryGetValue(a.unitId, out var val) ? val.TryGetValue(a.rank, out var val2) ? val2.GetBaseData() : new BaseData() : new BaseData();
+
                 result += BaseData.Round(d1);
 
                 var temp = result;
 
+                var ex_param = new BaseData();
                 for (int i = 0; i < 3; ++i)
                 {
                     if (a.exEquip[i] == 0) continue;
-                    var equip = MainManager.Instance.unitExEquips[a.unitId][i][a.exEquip[i]];
+                    var equip = MainManager.Instance.UnitExEquips[a.unitId][i][a.exEquip[i]];
                     var def = equip.GetDefaultBaseData();
                     var max = equip.GetMaxBaseData();
-                    var param = new BaseData();
+
                     for (int j = 0; j < 17; ++j)
                     {
+                        var isRateParam = ExtraEquipDefine.IsRateParam((eParamType)(j + 1));
                         var d = def.dataint[j] / 100.0;
                         var m = max.dataint[j] / 100.0;
-                        param.dataint[j] = 100 * (int)Math.Ceiling(d + (m - d) * ((double)a.exEquipLevel[i] / equip.levelMax));
+
+                        // 处理status加成
+                        if (equip.status.Count > 0)
+                        {
+                            for (int k = 0; k < 4; ++k)
+                            {
+                                int statusIndex = a.exEquipSubs[i][k * 2];
+                                int statusLevel = a.exEquipSubs[i][k * 2 + 1];
+                                var paramTypes = new List<eParamType>(equip.status.Keys);
+
+                                if (statusIndex < 0 || statusIndex >= paramTypes.Count ||
+                                    statusLevel < 0 || statusLevel >= equip.status[paramTypes[statusIndex]].Length)
+                                {
+                                    continue;
+                                }
+
+                                if (paramTypes[statusIndex] == (eParamType)(j + 1))
+                                {
+                                    var present2 = equip.status[paramTypes[statusIndex]][statusLevel];
+                                    if (isRateParam)
+                                    {
+                                        ex_param.dataint[j] += (int)Math.Ceiling((double)temp.dataint[j] * present2 / 1000000.0) * 100;
+                                    }
+                                    else
+                                    {
+                                        ex_param.dataint[j] += present2 * 100;
+                                    }
+                                }
+                            }
+                        }
+
+                        // 处理基础加成
+                        var present = isRateParam ?
+                            (equip.levelMax > 0 ? Math.Ceiling(d + (m - d) * ((double)a.exEquipLevel[i] / equip.levelMax)) : Math.Ceiling(d)) :
+                            (int)(equip.levelMax > 0 ? Math.Ceiling(d + (m - d) * ((double)a.exEquipLevel[i] / equip.levelMax)) : Math.Ceiling(d));
+
+                        if (isRateParam)
+                        {
+                            ex_param.dataint[j] += (int)Math.Ceiling((double)temp.dataint[j] * present / 1000000.0) * 100;
+                        }
+                        else
+                        {
+                            ex_param.dataint[j] += (int)present * 100;
+                        }
                     }
-                    temp += result * param;
                 }
+                temp += ex_param;
                 // ex slot
                 return temp;
             }
 #if UNITY_EDITOR
             catch(NotImplementedException e)
 #else
-            catch(Exception e)
+            catch (Exception e)
 #endif
             {
                 Debug.LogError("加载角色" + a.unitId + "时发生错误：" + e);
@@ -283,13 +374,13 @@ namespace PCRCaculator
         /// </summary>
         /// <param name="a">基础数据</param>
         /// <returns>战斗力</returns>
-        public float GetPowerValue(UnitData a, bool usedic_save = false,bool jjc_otherside = false)
+        public float GetPowerValue(UnitData a, bool usedic_save = false, bool jjc_otherside = false)
         {
-            return GetBaseData(a, usedic_save,jjc_otherside).GetPowerValue(a);
+            return GetBaseData(a, usedic_save, jjc_otherside).GetPowerValue(a);
         }
         public int[] GetRankEquipments(int rank)
         {
-            if (rank >rankData.rankEquipments.Count || rank <= 0 || rankData.rankEquipments == null)
+            if (rank > rankData.rankEquipments.Count || rank <= 0 || rankData.rankEquipments == null)
             {
                 return new int[6] { 999999, 999999, 999999, 999999, 999999, 999999 };
             }
@@ -339,9 +430,9 @@ namespace PCRCaculator
                 return 12;
             return 8;
         }
-        public BaseData GetBattleValuesApplyedEX(UnitData a,bool jjc_otherside = false)
+        public BaseData GetBattleValuesApplyedEX(UnitData a, bool jjc_otherside = false)
         {
-            BaseData b = GetBaseData(a,false,jjc_otherside);
+            BaseData b = GetBaseData(a, false, jjc_otherside);
             int[] exSkillActionList = MainManager.Instance.SkillDataDic[skillData.GetSkillList(a)[3]].skillactions;
             foreach (int exActionId in exSkillActionList)
             {
@@ -465,7 +556,7 @@ namespace PCRCaculator
 
             var rank = a.rank;
 
-            while (MainManager.Instance.rbs.ContainsKey((unitId, rank - 1)))
+            while (MainManager.Instance.Rbs.ContainsKey(unitId) && MainManager.Instance.Rbs[unitId].ContainsKey(rank - 1))
                 --rank;
 
             BaseData result = new BaseData();
@@ -479,7 +570,7 @@ namespace PCRCaculator
 
             result += BaseData.Round(d1);
 
-            if (unitId < 200000 && !MainManager.Instance.rbs.ContainsKey((unitId, rank)))
+            if (unitId < 200000 && (!MainManager.Instance.Rbs.ContainsKey(unitId) || !MainManager.Instance.Rbs[unitId].ContainsKey(rank)))
             {
                 d1 = new BaseData();
 
@@ -529,19 +620,65 @@ namespace PCRCaculator
         public int love => 114514;//好感度
         public int rank = 1;
         public int[] equipLevel = new int[6] { -1, -1, -1, -1, -1, -1 };//装备等级，-1-未装备，0~5表示强化等级
-        public int[] skillLevel = new int[4] { 1, 1, 1, 1 };//技能等级，0123对应UB/技能1/技能2/EX技能
+        public int[] skillLevel = new int[4] { 0, 0, 0, 1 };//技能等级，0123对应UB/技能1/技能2/EX技能
         public Dictionary<int, int> playLoveDic = new Dictionary<int, int>();
         public int uniqueEqLv;//专武等级
-        public int uniqueEq2Lv;//专武2等级
+        public int uniqueEq2Lv = -1;//专武2等级
+        public int connectRank;
+        public int connectRankLimit;
+        public bool uniqueEqPlus = false; // SP+
+        public bool uniqueEq2Plus = false; // SP+
         public int[] exEquip = new int[] { 0, 0, 0 };
         public int[] exEquipLevel = new int[] { 0, 0, 0 };
-        public bool fav = false;
+        public Dictionary<int, int[]> exEquipSubs = new Dictionary<int, int[]>        
+        {
+            { 0, new int[] { 0, 0, 0, 0, 0, 0, 0, 0 } },
+            { 1, new int[] { 0, 0, 0, 0, 0, 0, 0, 0 } },
+            { 2, new int[] { 0, 0, 0, 0, 0, 0, 0, 0 } }
+        };
 
         [JsonIgnore]
         public string name;
         public int love2 => playLoveDic == null ? 0 : playLoveDic.TryGetValue(unitId, out var val) ? val : 0;
-        public int PrefabId => rarity == 6 && unitId == 105701 ? 170301 : unitId;
-        
+        private int _prefabId;
+        public const int JitaUnitId = 105701;
+        public const int JitaSixStarBattlePrefabId = 170301;
+        public const int JitaSixStarIconId = 105761;
+
+        public int PrefabId
+        {
+            get => GetBattlePrefabId(unitId, rarity, _prefabId);
+            set => _prefabId = NormalizeStoredBattlePrefabId(unitId, rarity, value);
+        }
+
+        public static int GetBattlePrefabId(int unitId, int rarity, int prefabId)
+        {
+            if (unitId == JitaUnitId)
+            {
+                if (rarity == 6 && (prefabId == 0 || prefabId == unitId || prefabId == JitaSixStarBattlePrefabId))
+                    return JitaSixStarBattlePrefabId;
+                if (rarity != 6 && prefabId == JitaSixStarBattlePrefabId)
+                    return unitId;
+            }
+
+            return prefabId == 0 ? unitId : prefabId;
+        }
+
+        private static int NormalizeStoredBattlePrefabId(int unitId, int rarity, int prefabId)
+        {
+            return unitId == JitaUnitId ? GetBattlePrefabId(unitId, rarity, prefabId) : prefabId;
+        }
+
+        [OnDeserialized]
+        private void OnDeserialized(StreamingContext context)
+        {
+            _prefabId = NormalizeStoredBattlePrefabId(unitId, rarity, _prefabId);
+        }
+
+        public static int GetDisplayPrefabId(UnitData data)
+        {
+            return data.unitId == JitaUnitId && data.rarity == 6 ? data.unitId : data.PrefabId;
+        }
         public void SetDefaultLoveDict()
         {
             if (playLoveDic != null && playLoveDic.ContainsKey(unitId)) return;
@@ -569,11 +706,11 @@ namespace PCRCaculator
             else
                 this.rarity = 1;
         }
-        public UnitData(int id, int lv, int ra)
+        public UnitData(int id, int rarity, int prefabId)
         {
             unitId = id;
-            level = lv;
-            rarity = ra;
+            this.rarity = rarity;
+            PrefabId = prefabId;
         }
         /// <summary>
         /// 召唤物使用，技能等级随召唤物等级
@@ -582,7 +719,7 @@ namespace PCRCaculator
         /// <param name="lv"></param>
         /// <param name="ra"></param>
         /// <param name="rank"></param>
-        public UnitData(int id, int lv, int ra,int rank)
+        public UnitData(int id, int lv, int ra, int rank)
         {
             unitId = id;
             level = lv;
@@ -591,7 +728,7 @@ namespace PCRCaculator
             skillLevel = new int[4] { lv, lv, lv, lv };
         }
 
-        public UnitData(int id, int lv, int ra, int lov, int rank, int[] eqlv, int[] sklv, Dictionary<int, int> playLoveDic = null,int uniqueeqlv = 0, int uniqueeq2lv = 0)
+        public UnitData(int id, int lv, int ra, int lov, int rank, int[] eqlv, int[] sklv, Dictionary<int, int> playLoveDic = null, int uniqueeqlv = 0, int uniqueeq2lv = -1, bool uniqueEqPlus = false, bool uniqueEq2Plus = false, int connectRank = 0, int connectRankLimit = 0)
         {
             unitId = id;
             level = lv;
@@ -603,21 +740,72 @@ namespace PCRCaculator
             if (playLoveDic != null)
             {
                 this.playLoveDic = new Dictionary<int, int>();
-                foreach(KeyValuePair<int,int> keyValuePair in playLoveDic)
+                foreach (KeyValuePair<int, int> keyValuePair in playLoveDic)
                 {
                     this.playLoveDic.Add(keyValuePair.Key, keyValuePair.Value);
                 }
             }
             uniqueEqLv = uniqueeqlv;
             uniqueEq2Lv = uniqueeq2lv;
+            this.uniqueEqPlus = uniqueEqPlus;
+            this.uniqueEq2Plus = uniqueEq2Plus;
+            this.connectRank = connectRank;
+            this.connectRankLimit = connectRankLimit;
         }
 
-        public void SetMax(bool equip_second_full = false)
+        public void SetMaxLove()
+        {
+            if (MainManager.Instance.UnitStoryEffectDic2.TryGetValue(unitId, out var effectUnitList))
+            {
+                foreach (int effectUnitId in effectUnitList)
+                {
+                    if (MainManager.Instance.UnitStoryEffectDic2.ContainsKey(effectUnitId) &&
+                        MainManager.Instance.UnitRarityDic.TryGetValue(effectUnitId, out var unitRarityData))
+                    {
+                        playLoveDic[effectUnitId] = unitRarityData.GetMaxLoveLevel();
+                    }
+                }
+            }
+        }
+
+        public void ClampLevel(int maxLevel)
+        {
+            level = Math.Max(1, Math.Min(level, maxLevel));
+            for (int i = 0; i < skillLevel.Length; i++)
+            {
+                skillLevel[i] = Math.Min(skillLevel[i], level);
+            }
+        }
+
+        public int GetConnectRankLimit()
+        {
+            return connectRankLimit > 0
+                ? connectRankLimit
+                : Math.Max(0, ConnectRankTempData.Instance.GetDefaultConnectRankLimit());
+        }
+
+        public bool CanEquipUniqueEqPlus()
+        {
+            return rank >= 7
+                && connectRank >= 6
+                && MainManager.Instance.JudgeWeatherAllowUniqueEq(unitId)
+                && uniqueEqLv > 0
+                && MainManager.Instance.UnitRarityDic.TryGetValue(unitId, out var unitRarityData)
+                && unitRarityData.skillData != null
+                && unitRarityData.skillData.skill_1_rev > 0;
+        }
+
+        /*
+        battle_mode: 0-会战, 1-普通, 2-jjc
+        */
+        public void SetMax(int battle_mode = 0, bool ex_equip_full = true, bool equip_second_full = false)
         {
             if (MainManager.Instance.UnitRarityDic.TryGetValue(unitId, out UnitRarityData un))
             {
                 PlayerSetting playerSetting = MainManager.Instance.PlayerSetting;
-                int playerLevel = playerSetting.playerLevel;
+                connectRankLimit = GetConnectRankLimit();
+                connectRank = connectRankLimit;
+                int playerLevel = MainManager.Instance.GetLevelMax(battle_mode, connectRank);
                 level = playerLevel;
                 skillLevel[0] = playerLevel;
                 skillLevel[1] = playerLevel;
@@ -644,6 +832,108 @@ namespace PCRCaculator
 
                 uniqueEqLv = MainManager.Instance.JudgeWeatherAllowUniqueEq(unitId) ? playerSetting.maxUniqueEqLv : -1;
                 uniqueEq2Lv = MainManager.Instance.JudgeWeatherAllowUniqueEq2(unitId) ? 5 : -1;
+                uniqueEqPlus = CanEquipUniqueEqPlus();
+                MainManager.Instance.UnitExEquips.TryGetValue(unitId, out var temp);
+                //会战ex装备
+                if (battle_mode == 0 && ex_equip_full)
+                {
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var validEquip = temp[i]
+                            .Where(e => e.Value.clan_battle_equip_flag && e.Value.rarity == 3)
+                            .FirstOrDefault();
+
+                        exEquip[i] = validEquip.Value != null ? validEquip.Key : 0;
+                        if (validEquip.Value != null)
+                        {
+                            exEquipLevel[i] = 5;
+                        }
+                    }
+                }
+                else if (battle_mode != 0 && ex_equip_full)
+                {
+                    
+                    var equipSource = (battle_mode == 2 &&
+                                      playerSetting.UnitExEquipDefault.TryGetValue(unitId, out int[] unitDefaultExEquip))
+                                      ? unitDefaultExEquip
+                                      : null;
+
+                    if (equipSource != null)
+                    {
+                        for (int i = 0; i < 3; i++)
+                        {
+                            int equipId = equipSource.Length > i ? equipSource[i] : 0;
+                            if (equipId == 0) continue;
+                            if (temp == null || temp.Length <= i || !temp[i].ContainsKey(equipId))
+                            {
+                                equipSource = null;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (equipSource != null)
+                    {
+                        // jjc装备
+                        for (int i = 0; i < 3; i++)
+                        {
+                            exEquip[i] = equipSource[i];
+                            exEquipLevel[i] = exEquip[i] != 0 ? (exEquip[i] == 4106402 ? 3 : 5) : 0;
+                            //彩装
+                            if (exEquip[i] / 100 % 10 == 5)
+                            {
+                                // 角色专属词条
+                                if (playerSetting.TryGetUnitExEquipSubsDefault(unitId, exEquip[i], out var defaultExEquipSubs))
+                                {
+                                    exEquipSubs[i] = defaultExEquipSubs;
+                                }
+                                // 其余彩装词条，武器防具满贯，饰品攻击
+                                else if (temp != null && temp.Length > i && temp[i].TryGetValue(exEquip[i], out var exEquipData))
+                                {
+                                    int typeIndex = 0;
+                                    var statusKeys = exEquipData.status.Keys.ToList();
+                                    for (int index = 0; index < statusKeys.Count; index++)
+                                    {
+                                        var key = statusKeys[index];
+                                        bool isAtkType = key == eParamType.MAGIC_ATK || key == eParamType.ATK;
+                                        bool isPenetrateType = key == eParamType.PHYSICAL_PENETRATE || key == eParamType.MAGIC_PENETRATE;
+
+                                        if ((exEquipData.category > 300 && isAtkType) || (exEquipData.category <= 300 && isPenetrateType))
+                                        {
+                                            typeIndex = index;
+                                            break;
+                                        }
+                                    }
+                                    exEquipSubs[i] = new int[] { typeIndex, 4, typeIndex, 4, typeIndex, 4, typeIndex, 4 };
+                                }
+                                else
+                                {
+                                    // 如果无法获取装备数据，使用默认满贯配置
+                                    exEquipSubs[i] = new int[] { 5, 4, 5, 4, 5, 4, 5, 4 };
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // 使用拉满装备
+                        for (int i = 0; i < 3; i++)
+                        {
+                            var validEquip = temp[i]
+                                .Where(e => e.Value.ex_equipment_id != 0 &&
+                                            playerSetting.ExEquipDefault.ContainsKey(e.Value.category) &&
+                                            playerSetting.ExEquipDefault[e.Value.category] == e.Key)
+                                .FirstOrDefault();
+
+                            exEquip[i] = validEquip.Value != null ? validEquip.Key : 0;
+                            exEquipLevel[i] = exEquip[i] != 0 ? (exEquip[i] == 4106402 ? 3 : 5) : 0;
+                        }
+                    }
+                }
+                else if (ex_equip_full)
+                {
+                    exEquip = new int[] { 0, 0, 0 };
+                }
             }
             else
             {
@@ -652,7 +942,7 @@ namespace PCRCaculator
         }
         public int GetMaxRarity()
         {
-            if (MainManager.Instance.PlayerSetting.allowRarity6 && MainManager.Instance.UnitRarityDic.TryGetValue(unitId,out var data))
+            if (MainManager.Instance.PlayerSetting.allowRarity6 && MainManager.Instance.UnitRarityDic.TryGetValue(unitId, out var data))
             {
                 return data.GetMaxRarity();
             }
@@ -664,7 +954,33 @@ namespace PCRCaculator
         /// <returns></returns>
         public UnitData Copy()
         {
-            return new UnitData(unitId, level, rarity, love, rank, equipLevel, skillLevel,playLoveDic,uniqueEqLv,uniqueEq2Lv);
+            return new UnitData(unitId, level, rarity, love, rank, equipLevel, skillLevel, playLoveDic, uniqueEqLv, uniqueEq2Lv, uniqueEqPlus, uniqueEq2Plus, connectRank, connectRankLimit);
+        }
+
+        public UnitData Clone()
+        {
+            return new UnitData
+            {
+                enemyid = this.enemyid,
+                _unitId = this._unitId,
+                level = this.level,
+                rarity = this.rarity,
+                rank = this.rank,
+                equipLevel = this.equipLevel?.ToArray(),
+                skillLevel = this.skillLevel?.ToArray(),
+                playLoveDic = this.playLoveDic != null ? new Dictionary<int, int>(this.playLoveDic) : null,
+                uniqueEqLv = this.uniqueEqLv,
+                uniqueEq2Lv = this.uniqueEq2Lv,
+                connectRank = this.connectRank,
+                connectRankLimit = this.connectRankLimit,
+                uniqueEqPlus = this.uniqueEqPlus,
+                uniqueEq2Plus = this.uniqueEq2Plus,
+                exEquip = this.exEquip?.ToArray(),
+                exEquipLevel = this.exEquipLevel?.ToArray(),
+                exEquipSubs = this.exEquipSubs?.ToDictionary(kv => kv.Key, kv => kv.Value?.ToArray()),
+                name = this.name,
+                _prefabId = this._prefabId
+            };
         }
         /// <summary>
         /// 比较相同角色是否有所提升
@@ -673,16 +989,16 @@ namespace PCRCaculator
         /// <returns></returns>
         public bool CompairIsUp(UnitData old)
         {
-            if(unitId != old.unitId)
+            if (unitId != old.unitId)
             {
                 Debug.LogError("不能比较不同的角色！");
                 return false;
             }
             if (level > old.level) { return true; }
             if (rank > old.rank) { return true; }
-            if(rank == old.rank)
+            if (rank == old.rank)
             {
-                for(int i = 0; i < 6; i++)
+                for (int i = 0; i < 6; i++)
                 {
                     if (equipLevel[i] > old.equipLevel[i])
                     {
@@ -703,7 +1019,7 @@ namespace PCRCaculator
             List<int> equipList = new List<int>();
             if (old.rank < rank)
             {
-                for(int k = 0; k < 6; k++)
+                for (int k = 0; k < 6; k++)
                 {
                     if (old.equipLevel[k] < 0)
                     {
@@ -722,7 +1038,7 @@ namespace PCRCaculator
             {
                 if (equipLevel[k] >= 0)
                 {
-                    if (old.rank < rank || old.equipLevel[k]<0)
+                    if (old.rank < rank || old.equipLevel[k] < 0)
                     {
                         equipList.Add(rarityData.GetRankEquipments(rank)[k]);
                     }
@@ -754,7 +1070,7 @@ namespace PCRCaculator
             string result = "R" + rank + "-";
             int count = 0;
             bool special = false;
-            for(int i=0;i<equipLevel.Length;i++)
+            for (int i = 0; i < equipLevel.Length; i++)
             {
                 if (equipLevel[i] == 5)
                     count++;
@@ -770,28 +1086,28 @@ namespace PCRCaculator
         }
         public string GetUniqueEqLvDescribe()
         {
-          string result = "无";
-          if (uniqueEqLv > 0)
-            result = uniqueEqLv.ToString();
-          return result;
+            string result = "无";
+            if (uniqueEqLv > 0)
+                result = uniqueEqLv.ToString();
+            return result;
         }
 
         public string GetUniqueEq2LvDescribe()
         {
-          string result = "无";
-          if (uniqueEq2Lv > 0)
-            result = uniqueEq2Lv.ToString();
-          return result;
+            string result = "无";
+            if (uniqueEq2Lv >= 0)
+                result = uniqueEq2Lv.ToString();
+            return result;
         }
         public string GetUniqueEqsDescribe()
         {
             string result = GetUniqueEqLvDescribe();
-            
-            if (uniqueEq2Lv > 0)
+
+            if (uniqueEq2Lv >= 0)
             {
-                result += "/" + GetUniqueEq2LvDescribe();
+                result += " / " + GetUniqueEq2LvDescribe();
             }
-            
+
             return result;
         }
         public string GetExEquipDescribe()
@@ -803,11 +1119,33 @@ namespace PCRCaculator
                 int currentLevel = exEquipLevel[i];
                 string exEquipStr = currentEquip.ToString();
                 string value = currentEquip == 0 ? "-" :
+                    (exEquipStr.Length >= 3 && exEquipStr[^3] == '5' ? $"R{currentLevel}" :
+                    (exEquipStr.Length >= 3 && exEquipStr[^3] == '4' ? $"P{currentLevel}" :
                     (exEquipStr.Length >= 3 && exEquipStr[^3] == '3' ? $"G{currentLevel}" :
-                    (exEquipStr.Length >= 3 && exEquipStr[^3] == '2' ? $"S{currentLevel}" : "-"));
+                    (exEquipStr.Length >= 3 && exEquipStr[^3] == '2' ? $"S{currentLevel}" : "-"))));
                 result.Add(value);
             }
             return string.Join("/", result);
+        }
+        public string GetExEquipName(int equipIndex)
+        {
+            if (equipIndex < 0 || equipIndex >= exEquip.Length)
+                return "";
+
+            int equip_id = exEquip[equipIndex];
+
+            // 尝试从中文名称缓存中获取装备名称，如果找不到则使用默认名称
+            if (MainManager.Instance.UnitExEquips.TryGetValue(unitId, out var equipDataArray) &&
+                equipDataArray.Length > equipIndex &&
+                equipDataArray[equipIndex].ContainsKey(equip_id))
+            {
+                var data = equipDataArray[equipIndex][equip_id];
+                var name = MainManager.Instance.databaseCache.exEquipmentName_cn.TryGetValue(equip_id, out var cnName) ? cnName : data.name;
+                return name;
+            }
+
+            // 如果以上方式获取不到，则返回空字符串或默认值
+            return "";
         }
         public string GetLevelDescribe()
         {
@@ -827,12 +1165,26 @@ namespace PCRCaculator
                 li[0] = skillLevel[0];
             if (uniqueEqLv > 0)
                 li[1] = skillLevel[1];
-            if (uniqueEq2Lv > 0)
+            if (uniqueEq2Lv >= 0)
                 li[2] = skillLevel[2];
 
             return li;
         }
-        
+
+        public int[] GetRevlotionSkillLv()
+        {
+            int[] li = new int[3] { 0, 0, 0 };
+            if (uniqueEqPlus)
+            {
+                li[1] = skillLevel[1];
+            }
+            if (uniqueEq2Plus)
+            {
+                li[2] = skillLevel[2];
+            }
+            return li;
+        }
+
         public new long GetHashCode()
         {
             unchecked
@@ -854,6 +1206,10 @@ namespace PCRCaculator
                 hashCode = (hashCode * 397) ^ skillLevel[3];
                 hashCode = (hashCode * 397) ^ uniqueEqLv;
                 hashCode = (hashCode * 397) ^ uniqueEq2Lv;
+                hashCode = (hashCode * 397) ^ connectRank;
+                hashCode = (hashCode * 397) ^ connectRankLimit;
+                hashCode = (hashCode * 397) ^ (uniqueEqPlus ? 1 : 0);
+                hashCode = (hashCode * 397) ^ (uniqueEq2Plus ? 1 : 0);
                 hashCode = (hashCode * 397) ^ exEquip[0];
                 hashCode = (hashCode * 397) ^ exEquip[1];
                 hashCode = (hashCode * 397) ^ exEquip[2];
@@ -864,6 +1220,71 @@ namespace PCRCaculator
                     hashCode = (hashCode * 397) ^ playLoveDic[unit];
                 return hashCode;
             }
+        }
+
+        public string TalentLevelDescribe()
+        {
+            List<int> talentIds = MainManager.Instance.GetTalentIds(this.unitId);
+            if (talentIds.Count == 0)
+                return "无";
+            string talentType = talentIds[0] switch
+            {
+                1 => "火",
+                2 => "水",
+                3 => "风",
+                4 => "光",
+                5 => "暗",
+                _ => "无"
+            };
+            string level = MainManager.Instance.TeamEnhanceData.GetTalentLevel(talentIds[0]).ToString();
+            return string.IsNullOrEmpty(talentType) ? level : $"{talentType}{level}";
+        }
+        public string RoleMasteryDescribe()
+        {
+            // 获取unit_role_id
+            int unit_role_id = MainManager.Instance.UnitRoleDataDic[unitId].unit_role_id;
+
+            // 根据unit_role_id获取所有的masteryId
+            var masteryDataList = MainManager.Instance.UnitRoleMasteryIdDic.Values
+                .Where(data => data.unit_role_id == unit_role_id)
+                .OrderBy(data => data.slot_id)
+                .ToList();
+
+            // 获取玩家组的数据
+            var playerGroup = GuildManager.Instance?.SettingData?.GetCurrentPlayerGroup();
+            if (playerGroup?.roleMastery == null || masteryDataList.Count == 0)
+            {
+                return "0-0/0-0\n0-0/0-0";
+            }
+
+            // 构建结果字符串
+            string[] lines = new string[2];
+            for (int line = 0; line < 2; line++)
+            {
+                string lineStr = "";
+                for (int col = 0; col < 2; col++)
+                {
+                    int index = line * 2 + col;
+                    if (index < masteryDataList.Count)
+                    {
+                        int masteryId = masteryDataList[index].mastery_id;
+                        var (slotLevel, enhanceLevel) = playerGroup.roleMastery.TryGetValue(masteryId, out var value) ? value : (0, 0);
+                        lineStr += $"{slotLevel}-{enhanceLevel}";
+                    }
+                    else
+                    {
+                        lineStr += "0-0";
+                    }
+
+                    if (col == 0)
+                    {
+                        lineStr += "/";
+                    }
+                }
+                lines[line] = lineStr;
+            }
+
+            return string.Join("\n", lines);
         }
     }
     /// <summary>
@@ -912,8 +1333,10 @@ namespace PCRCaculator
         public int UB_ev;
         public int skill_1;
         public int skill_1_ev;
+        public int skill_1_rev;
         public int skill_2;
         public int skill_2_ev;
+        public int skill_2_rev;
         public int skill_3;
         public int skill_4;
         public int skill_5;
@@ -940,7 +1363,9 @@ namespace PCRCaculator
         public int SPskill_4;
         public int SPskill_5;
         public int SPskill_1_ev;
+        public int SPskill_1_rev;
         public int SPskill_2_ev;
+        public int SPskill_2_rev;
 
         public int SPUB;
 
@@ -996,7 +1421,7 @@ namespace PCRCaculator
         /// <param name="rarity">星级（5*开ex+，6*开ub+）</param>
         /// <param name="isUnitEquip">是否开专武</param>
         /// <returns>返回一个长度为4的数组，对应UB,SKILL1,SKILL2,EXSKILL的skillid</returns>
-        public int[] GetSkillList(UnitData unitData=null)
+        public int[] GetSkillList(UnitData unitData = null)
         {
             if (unitData == null)
             {
@@ -1004,27 +1429,42 @@ namespace PCRCaculator
             }
             int rarity = unitData.rarity;
             bool isUnitEquip = unitData.uniqueEqLv > 0;
-            bool isUnitEquip2 = unitData.uniqueEq2Lv > 0;
-            int[] li = new int[4] { UB, skill_1, skill_2, EXskill };
-            if (rarity >= 5) { li[3] = EXskill_ev; }
-            if (rarity == 6 && UB_ev != 0) { li[0] = UB_ev; }
-            if (isUnitEquip)
+            bool isUnitEquip2 = unitData.uniqueEq2Lv >= 0;
+            bool isUnitEquipPlus = unitData.uniqueEqPlus;
+            bool isUnitEquip2Plus = unitData.uniqueEq2Plus;
+            List<int> skills = new List<int> { UB, skill_1, skill_2, EXskill };
+
+            if (rarity >= 5) { skills[3] = EXskill_ev; }
+            if (rarity == 6 && UB_ev != 0) { skills[0] = UB_ev; }
+            if (isUnitEquipPlus)
             {
-                li[1] = skill_1_ev == 0 ? li[1] : skill_1_ev;
+                skills[1] = skill_1_ev == 0 ? skills[1] : skill_1_ev;
             }
-            if (isUnitEquip2)
+            else if (isUnitEquip)
             {
-                li[2] = skill_2_ev == 0 ? li[2] : skill_2_ev;
+                skills[1] = skill_1_ev == 0 ? skills[1] : skill_1_ev;
             }
-            return li;
+            if (isUnitEquip2Plus)
+            {
+                skills[2] = skill_2_ev == 0 ? skills[2] : skill_2_ev;
+            }
+            else if (isUnitEquip2)
+            {
+                skills[2] = skill_2_ev == 0 ? skills[2] : skill_2_ev;
+            }
+
+            if (SPskill_1 > 0) skills.Add(SPskill_1);
+            if (SPskill_2 > 0) skills.Add(SPskill_2);
+
+            return skills.ToArray();
         }
         public int[] GetFullSkillList()
         {
-            int[] li = new int[8] { UB, skill_1, skill_2, EXskill, UB_ev, skill_1_ev, skill_2_ev,EXskill_ev };
+            int[] li = new int[8] { UB, skill_1, skill_2, EXskill, UB_ev, skill_1_ev, skill_2_ev, EXskill_ev };
             return li;
         }
         public override string ToString()
-        {            
+        {
             return JsonConvert.SerializeObject(this);
         }
     }
@@ -1039,11 +1479,11 @@ namespace PCRCaculator
         public int type;
         public int areawidth;
         public float casttime;
-        public int[] skillactions = new int[7] { 0,0,0,0,0,0,0};//长度为7
-        public int[] dependactions = new int[7] { 0,0,0,0,0,0,0};//长度为7
+        public int[] skillactions = new int[20] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };//长度为20
+        public int[] dependactions = new int[20] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };//长度为20
         public string describes = "";
         public int icon;
-        public static string[] num = new string[10] { "①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩" };
+        public static string[] num = new string[20] { "①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩", "⑪", "⑫", "⑬", "⑭", "⑮", "⑯", "⑰", "⑱", "⑲", "⑳" };
         /// <summary>
         /// 不要用这个构造函数！
         /// </summary>
@@ -1056,8 +1496,8 @@ namespace PCRCaculator
         /// <param name="ty"></param>
         /// <param name="area"></param>
         /// <param name="time"></param>
-        /// <param name="actions">长度为7</param>
-        /// <param name="deactions">长度为7</param>
+        /// <param name="actions">长度为20</param>
+        /// <param name="deactions">长度为20</param>
         /// <param name="des"></param>
         /// <param name="ir">图标</param>
         public SkillData(int id, string name, int ty, int area, float time, int[] actions, int[] deactions, string des, int ir)
@@ -1093,47 +1533,30 @@ namespace PCRCaculator
         public string GetSkillDetails(int pos, UnitData data)
         {
             float atk = MainManager.Instance.UnitRarityDic[data.unitId].GetAtk(data);
-            string detail = "释放时间：" + casttime + "s\n";
-            int i = 0;
-            foreach (int action in skillactions)
-            {
-                if (action != 0)
-                {
-                    string acdetail = MainManager.Instance.SkillActionDic[action].GetDetail(data.skillLevel[pos], atk);
-                    if (acdetail != "")
-                    {
-                        detail += num[i] + acdetail + "\n";
-                        i++;
-                    }
-                }
-            }
-            return detail;
+            return GetSkillDetails(data.skillLevel[pos], atk, false);
         }
-        /// <summary>
-        /// 获取技能描述文字
-        /// </summary>
-        /// <param name="lv">技能等级</param>
-        /// <returns>描述字符串</returns>
+
         public string GetSkillDetailsEnemy(int lv, float atk)
         {
+            return GetSkillDetails(lv, atk, true);
+        }
+
+        private string GetSkillDetails(int level, float atk, bool isEnemy)
+        {
+            int[] parents = dependactions ?? Array.Empty<int>();
+            var context = new ActionDescriptionContext(skillactions.Select((actionId, slot) =>
+                (actionId, slot < parents.Length ? parents[slot] : 0)));
             string detail = "释放时间：" + casttime + "s\n";
-            int i = 0;
-            foreach (int action in skillactions)
+            for (int slot = 0; slot < skillactions.Length; slot++)
             {
-                if (action != 0)
-                {
-                    string acdetail = MainManager.Instance.SkillActionDic[action].GetDetail(lv, atk, dependactions[i]);
-                    if (dependactions[i] > 0)
-                    {
-                        List<int> list = new List<int>(skillactions);
-                        acdetail = $"依赖{num[list.FindIndex(a=>a==dependactions[i])]}" + acdetail;
-                    }
-                    if (acdetail != "")
-                    {
-                        detail += num[i] + acdetail + "\n";
-                        i++;
-                    }
-                }
+                int actionId = skillactions[slot];
+                if (actionId == 0)
+                    continue;
+
+                int parentId = slot < parents.Length ? parents[slot] : 0;
+                string actionDetail = MainManager.Instance.SkillActionDic[actionId].GetDetail(level, atk, parentId, context, isEnemy);
+                if (!string.IsNullOrEmpty(actionDetail))
+                    detail += num[slot] + actionDetail + "\n";
             }
             return detail;
         }
@@ -1245,11 +1668,11 @@ namespace PCRCaculator
         }
         public string GetTargetDescription()
         {
-            if(MainManager.Instance.SkillDataDic.TryGetValue(actionid/100,out SkillData skillData))
+            if (MainManager.Instance.SkillDataDic.TryGetValue(actionid / 100, out SkillData skillData))
             {
-                for(int i = 0; i < skillData.skillactions.Length; i++)
+                for (int i = 0; i < skillData.skillactions.Length; i++)
                 {
-                    if(skillData.skillactions[i] == actionid)
+                    if (skillData.skillactions[i] == actionid)
                     {
                         if (skillData.dependactions[i] != 0)
                         {
@@ -1259,29 +1682,30 @@ namespace PCRCaculator
                     }
                 }
             }
-            return  ((DirectionType)target_area).GetDescription() + "范围" + (target_range < 1 ? "普攻范围" : target_range.ToString())
+            return ((DirectionType)target_area).GetDescription() + "范围" + (target_range < 1 ? "普攻范围" : target_range.ToString())
                 + "按照" + ((PirorityPattern)target_type).GetDescription() + "排列的从第" + (target_number + 1) + "个开始的" + target_count
-                + "个" + ((eTargetAssignment)target_assigment).GetDescription() +"目标";
+                + "个" + ((eTargetAssignment)target_assigment).GetDescription() + "目标";
         }
 
 
         /// <summary>
-            /// 获取技能片段的详情
-            /// </summary>
-            /// <param name="skilllevel">技能等级</param>
-            /// <param name="atk">角色攻击力（物理/魔法）</param>
-            /// <returns>技能详情描述字符串</returns>
-            public string GetDetail(int skilllevel, float atk, int depend = 0)
+        /// 获取技能片段的详情
+        /// </summary>
+        /// <param name="skilllevel">技能等级</param>
+        /// <param name="atk">角色攻击力（物理/魔法）</param>
+        /// <returns>技能详情描述字符串</returns>
+        public string GetDetail(int skilllevel, float atk, int depend = 0, ActionDescriptionContext context = null, bool isEnemy = false)
         {
             var param = ActionParameterSerializer.Actions.ActionParameter.type(this.type);
-            param.init(false, actionid, depend, classid, type, details[0],
+            param.init(isEnemy, actionid, depend, classid, type, details[0],
                 details[1], details[2], values[0], values[1], values[2], values[3],
                 values[4], values[5], values[6], target_assigment, target_area, target_range,
-                target_type, target_number, target_count, null, new List<ActionParameterSerializer.SkillAction>());
+                target_type, target_number, target_count, context);
             UserSettings.expression = UserSettings.EXPRESSION_VALUE;
-            return param.localizedDetail(skilllevel, new Property()
+            return param.describe(skilllevel, new Property()
             {
-                atk = atk, magicStr = atk
+                atk = atk,
+                magicStr = atk
             });
             /*
             string description_old = this.description;
@@ -1671,6 +2095,16 @@ namespace PCRCaculator
         public int loveMax;
         public List<int> effectCharacters;//受影响的角色id列表
         public List<((int, int)[], int)> addValues;//增加的属性，【属性序号，属性值】
+        
+        /// <summary>
+        /// 无参构造函数，用于 JSON 反序列化
+        /// </summary>
+        public UnitStoryData() 
+        {
+            effectCharacters = new List<int>();
+            addValues = new List<((int, int)[], int)>();
+        }
+        
         /// <summary>
         /// 角色羁绊类构造函数
         /// </summary>
@@ -1691,7 +2125,7 @@ namespace PCRCaculator
             unitid = int.Parse(data0[0]);
             loveMax = int.Parse(data0[1]);
             effectCharacters = JsonConvert.DeserializeObject<List<int>>(data0[2]);
-            addValues = JsonConvert.DeserializeObject<List<((int, int)[], int)>> (data0[3]);
+            addValues = JsonConvert.DeserializeObject<List<((int, int)[], int)>>(data0[3]);
         }
         /// <summary>
         /// 获取角色羁绊对应的奖励属性
@@ -1760,7 +2194,7 @@ namespace PCRCaculator
     /// </summary>
     public class UnitDetailData
     {
-        public int unitid; 
+        public int unitid;
         public int prefabIdBattle;
         public string name;
         public int minrarity;//初始星级
@@ -1771,6 +2205,9 @@ namespace PCRCaculator
         public int atkType;//攻击方式
         public float normalAtkCastTime;//普攻间隔
         public int guildId;
+        public List<int> talent_id;
+        public int unit_role_id;
+
         /// <summary>
         /// 不要用这个构造函数！
         /// </summary>
@@ -1790,11 +2227,11 @@ namespace PCRCaculator
 
         }
         public UnitDetailData(int id, string name, int rarity, int motion, int se, int searchWidth,
-            int atk, float casetime, int guid)
+            int atk, float casetime, int guid, List<int> talent_id, int unit_role_id)
         {
             unitid = id; this.name = name; minrarity = rarity; motionType = motion;
             seType = se; searchAreaWidth = searchWidth; atkType = atk;
-            normalAtkCastTime = casetime; guildId = guid;
+            normalAtkCastTime = casetime; guildId = guid; this.talent_id = talent_id; this.unit_role_id = unit_role_id;
         }
         public override string ToString()
         {
@@ -1813,15 +2250,16 @@ namespace PCRCaculator
             physical_penetrate, magic_penetrate, life_steal, hp_recovery_rate,//10-13
             energy_recovery_rate, enerey_reduce_rate, accuracy;//14-16*/
         public long[] dataint;//数据为*100后的整数，计算升级数据等时用整数计算避免浮点数误差累积。(用decimal不就好了）
-        public int realhp = 0;
+        public long realhp = 0;
         [JsonIgnore]
-        public int RealHp => realhp == 0 ? Mathf.RoundToInt(Hp) : realhp;
+        public long RealHp => realhp == 0 ? Mathf.RoundToInt(Hp) : realhp;
         [JsonIgnore]
         public float Hp
-        { 
-            get => dataint[0]/100.0f; 
-            set{
-                if (value>int.MaxValue/100)
+        {
+            get => dataint[0] / 100.0f;
+            set
+            {
+                if (value > int.MaxValue / 100)
                     dataint[0] = (long)(value * 100.0);
                 else
                     dataint[0] = Mathf.RoundToInt((value * 100));
@@ -1830,9 +2268,9 @@ namespace PCRCaculator
         [JsonIgnore]
         public float Atk { get => dataint[1] / 100.0f; set => dataint[1] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
-        public float Magic_str { get => dataint[2] / 100.0f; set => dataint[2] = Mathf.RoundToInt((value * 100)); }
+        public float Def { get => dataint[2] / 100.0f; set => dataint[2] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
-        public float Def { get => dataint[3] / 100.0f; set => dataint[3] = Mathf.RoundToInt((value * 100)); }
+        public float Magic_str { get => dataint[3] / 100.0f; set => dataint[3] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
         public float Magic_def { get => dataint[4] / 100.0f; set => dataint[4] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
@@ -1840,21 +2278,21 @@ namespace PCRCaculator
         [JsonIgnore]
         public float Magic_critical { get => dataint[6] / 100.0f; set => dataint[6] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
-        public float Wave_hp_recovery { get => dataint[7] / 100.0f; set => dataint[7] = Mathf.RoundToInt((value * 100)); }
+        public float Dodge { get => dataint[7] / 100.0f; set => dataint[7] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
-        public float Wave_energy_recovery { get => dataint[8] / 100.0f; set => dataint[8] = Mathf.RoundToInt((value * 100)); }
+        public float Life_steal { get => dataint[8] / 100.0f; set => dataint[8] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
-        public float Dodge { get => dataint[9] / 100.0f; set => dataint[9] = Mathf.RoundToInt((value * 100)); }
+        public float Wave_hp_recovery { get => dataint[9] / 100.0f; set => dataint[9] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
-        public float Physical_penetrate { get => dataint[10] / 100.0f; set => dataint[10] = Mathf.RoundToInt((value * 100)); }
+        public float Wave_energy_recovery { get => dataint[10] / 100.0f; set => dataint[10] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
-        public float Magic_penetrate { get => dataint[11] / 100.0f; set => dataint[11] = Mathf.RoundToInt((value * 100)); }
+        public float Physical_penetrate { get => dataint[11] / 100.0f; set => dataint[11] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
-        public float Life_steal { get => dataint[12] / 100.0f; set => dataint[12] = Mathf.RoundToInt((value * 100)); }
+        public float Magic_penetrate { get => dataint[12] / 100.0f; set => dataint[12] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
-        public float Hp_recovery_rate { get => dataint[13] / 100.0f; set => dataint[13] = Mathf.RoundToInt((value * 100)); }
+        public float Energy_recovery_rate { get => dataint[13] / 100.0f; set => dataint[13] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
-        public float Energy_recovery_rate { get => dataint[14] / 100.0f; set => dataint[14] = Mathf.RoundToInt((value * 100)); }
+        public float Hp_recovery_rate { get => dataint[14] / 100.0f; set => dataint[14] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
         public float Enerey_reduce_rate { get => dataint[15] / 100.0f; set => dataint[15] = Mathf.RoundToInt((value * 100)); }
         [JsonIgnore]
@@ -1873,10 +2311,10 @@ namespace PCRCaculator
             double o, double p, double q)
         {
             dataint = new long[17] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-            Hp = (float)a; Atk = (float)b; Magic_str = (float)c; Def = (float)d; Magic_def = (float)e; Physical_critical = (float)f;
-            Magic_critical = (float)g; Wave_hp_recovery = (float)h; Wave_energy_recovery = (float)i; Dodge = (float)j;
-            Physical_penetrate = (float)k; Magic_penetrate = (float)l; Life_steal = (float)m; Hp_recovery_rate = (float)n;
-            Energy_recovery_rate = (float)o; Enerey_reduce_rate = (float)p; Accuracy = (float)q;
+            Hp = (float)a; Atk = (float)b; Def = (float)c; Magic_str = (float)d; Magic_def = (float)e; Physical_critical = (float)f;
+            Magic_critical = (float)g; Dodge = (float)h; Life_steal = (float)i; Wave_hp_recovery = (float)j;
+            Wave_energy_recovery = (float)k; Physical_penetrate = (float)l; Magic_penetrate = (float)m; Energy_recovery_rate = (float)n;
+            Hp_recovery_rate = (float)o; Enerey_reduce_rate = (float)p; Accuracy = (float)q;
         }
         /*public BaseData(int[] data)
         {
@@ -1898,10 +2336,10 @@ namespace PCRCaculator
         {
             return new float[17]
             {
-            Hp,Atk,Magic_str,Def, Magic_def,Physical_critical,
-        Magic_critical,Wave_hp_recovery, Wave_energy_recovery,Dodge,
-        Physical_penetrate ,Magic_penetrate,Life_steal,Hp_recovery_rate ,
-        Energy_recovery_rate,Enerey_reduce_rate,Accuracy
+                Hp,Atk,Def,Magic_str,Magic_def,Physical_critical,
+                Magic_critical,Dodge,Life_steal,Wave_hp_recovery, Wave_energy_recovery,
+                Physical_penetrate,Magic_penetrate,Energy_recovery_rate,Hp_recovery_rate ,
+                Enerey_reduce_rate,Accuracy
             };
         }
         public float GetPowerValue(UnitData unit)// int[] skillLevel, int rarity,bool hasUneq)
@@ -1920,15 +2358,15 @@ namespace PCRCaculator
             pow += Enerey_reduce_rate * 3;
             pow += Accuracy * 2;
             pow += (skillLevel[0] + skillLevel[1] + skillLevel[2] + skillLevel[3]) * 10;
-            if (unit.rarity>=5)
+            if (unit.rarity >= 5)
             {
                 pow += 150;
             }
-            if (unit.uniqueEqLv>0)
+            if (unit.uniqueEqLv > 0)
             {
                 pow += skillLevel[1] * 2 + 100;
             }
-            if (unit.uniqueEq2Lv>0)
+            if (unit.uniqueEq2Lv >= 0)
             {
                 pow += skillLevel[2] * 2 + 100;
             }
@@ -1980,7 +2418,7 @@ namespace PCRCaculator
             BaseData data = new BaseData();
             for (int i = 0; i < 17; i++)
             {
-                data.dataint[i] = (long) Math.Ceiling(dataint[i] * k);
+                data.dataint[i] = (long)Math.Ceiling(dataint[i] * k);
             }
             return data;
         }
@@ -1992,7 +2430,7 @@ namespace PCRCaculator
             BaseData data = new BaseData();
             for (int i = 0; i < 17; i++)
             {
-                data.dataint[i] = (long) Math.Ceiling(a.dataint[i] * b.dataint[i] / 100000000.0) * 100;
+                data.dataint[i] = (long)Math.Ceiling(a.dataint[i] * b.dataint[i] / 100000000.0) * 100;
             }
             return data;
         }
@@ -2001,7 +2439,7 @@ namespace PCRCaculator
         {
             for (int i = 1; i < a.dataint.Length; i++)
             {
-                a.dataint[i] = (int) Math.Ceiling(a.dataint[i] / 100.0);
+                a.dataint[i] = (int)Math.Ceiling(a.dataint[i] / 100.0);
             }
             return a;
         }
@@ -2016,7 +2454,6 @@ namespace PCRCaculator
         }
         private static int round(float _f)
         {
-            int num = 0;
             if (_f - (float)(int)_f >= 0.5f || Mathf.Approximately((float)(int)_f + 0.5f, _f))
             {
                 return (int)_f + 1;
@@ -2068,12 +2505,14 @@ namespace PCRCaculator
     [Serializable]
     public class PlayerSetting
     {
+        public const int MinimumPlayerProcess = 10;
         public bool tpCalculationChanged = true;
         public bool exDivisionFixed = true;
-        public int playerLevel = 277;
-        public int playerProcess = 72;
+        public int playerLevel; // Initialized from the database after loading.
+        public int playerProcess; // 0 selects the database maximum after loading.
+        public bool enableGuildLevelBonus = false;
         //public int maxLove = 8;
-        public int maxUniqueEqLv = 280;
+        public int maxUniqueEqLv; // Initialized from the database after loading.
         //public float bodyWidth = 100;
         public bool allowRarity6 = true;
         public bool showAllUnits = true;
@@ -2081,10 +2520,421 @@ namespace PCRCaculator
         public bool useDMMpath = false;
         public string dmmPath = "";
         public bool ignoreLogBarrierCritical = false;
-
         public int maxTPUpValue = 250;//TP上限
-
+        public Dictionary<int, int> talentLevel = new();
+        public Dictionary<int, int> talentSkill = new();
+        public Dictionary<int, int> teamSkill = new();
+        public List<int> labyrinthRelicIds = new List<int>();
+        public List<int> labyrinthEnhancedNodeIds = new List<int>();
+        public int labyrinthAlphaRupee;
         public Dictionary<eStateIconType, bool> ShowBuffDic = new Dictionary<eStateIconType, bool>();
+        [JsonConverter(typeof(RoleMasteryJsonConverter))]
+        public Dictionary<int, (int slotLevel, int enhanceLevel)> roleMastery = new Dictionary<int, (int, int)>();
+        public Dictionary<int, int> ExEquipDefault = new Dictionary<int, int>()
+        {
+            { 101, 4101401 },
+            { 102, 4102402 },
+            { 103, 4103401 },
+            { 104, 4104401 },
+            { 105, 4105402 },
+            { 106, 4106402 },
+            { 107, 4107401 },
+            { 108, 4108401 },
+            { 109, 4109401 },
+            { 110, 4110401 },
+            { 201, 4201401 },
+            { 202, 4202401 },
+            { 203, 4203401 },
+            { 204, 4204401 },
+            { 301, 4301401 },
+            { 302, 4302401 },
+            { 303, 4303401 },
+            { 304, 4304401 },
+            { 305, 4305401 },
+        };
+        public Dictionary<int, int[]> UnitExEquipDefault = new()
+        {
+            // { 100101, new[] {0, 0, 0} }, // 猫拳,
+            { 100201, new[] { 4110303, 4203302, 4305302 } }, // u1,
+            // { 100301, new[] {0, 0, 0} }, // 剑圣,
+            // { 100401, new[] {0, 0, 0} }, // 炸弹人,
+            { 100501, new[] { 4108501, 4202302, 4302401 } }, // 跳跳虎,
+            // { 100601, new[] {0, 0, 0} }, // 妹法,
+            { 100701, new[] { 4108501, 4201402, 4302401 } }, // 布丁,
+            // { 100801, new[] { 4110303, 4203302, 4305302 } }, // 雪哥,
+            // { 100901, new[] {0, 0, 0} }, // 中二,
+            // { 101001, new[] {0, 0, 0} }, // 真步,
+            { 101101, new[] { 4106401, 4201401, 4301401 } }, // 妹弓,
+            // { 101201, new[] {0, 0, 0} }, // 星法,
+            // { 101301, new[] { 4109303, 4204301, 4304301 } }, // 77香,
+            { 101401, new[] { 4109401, 4203302, 4305401 } }, // 驴,
+            // { 101501, new[] {0, 0, 0} }, // 圣母,
+            // { 101601, new[] {0, 0, 0} }, // 暴击弓,
+            // { 101701, new[] {0, 0, 0} }, // 狗拳,
+            // { 101801, new[] { 4109301, 4204301, 4305302 } }, // 老师,
+            // { 102001, new[] {0, 0, 0} }, // 兔子,
+            // { 102101, new[] {0, 0, 0} }, // 铃铛,
+            // { 102201, new[] {0, 0, 0} }, // 姐法,
+            // { 102301, new[] {0, 0, 0} }, // 熊锤,
+            { 102501, new[] { 4110301, 4203301, 4305302 } }, // 女仆,
+            { 102601, new[] { 4104302, 4201303, 4303302 } }, // 松鼠,
+            // { 102701, new[] {0, 0, 0} }, // 病娇,
+            // { 102801, new[] {0, 0, 0} }, // 充电宝,
+            { 102901, new[] { 4108401, 4202302, 4302401 } }, // 偶像,
+            // { 103001, new[] {0, 0, 0} }, // 扇子,
+            // { 103101, new[] {0, 0, 0} }, // 忍,
+            // { 103201, new[] {0, 0, 0} }, // 哈哈剑,
+            { 103301, new[] { 4104401, 4202303, 4303401 } }, // 奶牛,
+            { 103401, new[] { 4102303, 4201303, 4303302 } }, // 黄骑,
+            // { 103601, new[] { 4109303, 4204301, 4304301 } }, // xcw,
+            // { 103701, new[] {0, 0, 0} }, // 智,
+            // { 103801, new[] {0, 0, 0} }, // 栞,
+            // { 104001, new[] {0, 0, 0} }, // 香菜弓,
+            // { 104201, new[] {0, 0, 0} }, // 千歌,
+            // { 104301, new[] {0, 0, 0} }, // 狼,
+            // { 104401, new[] {0, 0, 0} }, // yly,
+            // { 104501, new[] {0, 0, 0} }, // 空花,
+            // { 104601, new[] {0, 0, 0} }, // 猫剑,
+            // { 104701, new[] {0, 0, 0} }, // 黑骑,
+            { 104801, new[] { 4104302, 4202302, 4301301 } }, // 子龙,
+            { 104901, new[] { 4102303, 4202302, 4303302 } }, // 静流,
+            // { 105001, new[] {0, 0, 0} }, // 大眼,
+            // { 105101, new[] {0, 0, 0} }, // 深月,
+            { 105201, new[] { 4108401, 4202302, 4302401 } }, // 羊驼,
+            // { 105301, new[] { 4101303, 4201303, 4303302 } }, // 毛二力,
+            // { 105401, new[] { 4107301, 4201303, 4303302 } }, // 裁缝,
+            { 105501, new[] { 4104301, 4201303, 4303513 } }, // 路人妹,
+            // { 105601, new[] {0, 0, 0} }, // 流夏,
+            // { 105701, new[] {0, 0, 0} }, // 姬塔,
+            // { 105801, new[] { 4102301, 4202303, 4302301 } }, // 吃货,
+            { 105901, new[] { 4104302, 4201303, 4303302 } }, // 普白,
+            // { 106001, new[] {0, 0, 0} }, // 黑猫,
+            // { 106101, new[] {0, 0, 0} }, // 611,
+            // { 106301, new[] {0, 0, 0} }, // yls,
+            // { 106401, new[] {0, 0, 0} }, // 雪菲,
+            { 106501, new[] { 4107302, 4201301, 4301301 } }, // 龙拳,
+            { 106601, new[] { 4105302, 4202303, 4303302 } }, // 龙锤,
+            // { 106701, new[] {0, 0, 0} }, // 龙妈,
+            // { 106801, new[] {0, 0, 0} }, // 晶,
+            // { 106901, new[] { 4101403, 4201301, 4301301 } }, // 霸瞳,
+            // { 107001, new[] {0, 0, 0} }, // 似似花,
+            // { 107101, new[] {0, 0, 0} }, // 克总,
+            // { 107501, new[] {0, 0, 0} }, // 水吃,
+            // { 107601, new[] {0, 0, 0} }, // 水白,
+            { 107701, new[] { 4110303, 4203302, 4305302 } }, // 水女仆,
+            // { 107801, new[] {0, 0, 0} }, // 水黑猫,
+            // { 107901, new[] {0, 0, 0} }, // 水猫剑,
+            // { 108001, new[] {0, 0, 0} }, // 水子龙,
+            // { 108101, new[] {0, 0, 0} }, // 瓜忍,
+            { 108201, new[] { 4107302, 4201301, 4303302 } }, // 狼布丁,
+            // { 108301, new[] { 4109303, 4204301, 4304301 } }, // 瓜眼,
+            { 108401, new[] { 4110301, 4203301, 4305302 } }, // 圣千,
+            // { 108501, new[] { 4105302, 4201303, 4302301 } }, // 圣铃,
+            // { 108601, new[] {0, 0, 0} }, // 圣锤,
+            // { 108701, new[] {0, 0, 0} }, // 春猫,
+            // { 108801, new[] {0, 0, 0} }, // 春田,
+            { 108901, new[] { 4108501, 4201401, 4302401 } }, // 春剑,
+            { 109001, new[] { 4105302, 4201401, 4303401 } }, // 情病,
+            // { 109101, new[] {0, 0, 0} }, // 情姐,
+            // { 109201, new[] {0, 0, 0} }, // 安,
+            // { 109301, new[] {0, 0, 0} }, // 露,
+            // { 109401, new[] {0, 0, 0} }, // 龙女,
+            // { 109501, new[] {0, 0, 0} }, // 江m,
+            // { 109601, new[] {0, 0, 0} }, // 忍扇,
+            { 109701, new[] { 4105401, 4201401, 4303401 } }, // 蕾姆,
+            // { 109801, new[] {0, 0, 0} }, // 拉姆,
+            // { 109901, new[] {0, 0, 0} }, // emt,
+            // { 110001, new[] {0, 0, 0} }, // 水暴,
+            // { 110101, new[] {0, 0, 0} }, // 水老师,
+            { 110301, new[] { 4101303, 4201303, 4301301 } }, // 水电,
+            // { 110401, new[] {0, 0, 0} }, // 水狼,
+            // { 110501, new[] {0, 0, 0} }, // 水狗,
+            // { 110601, new[] {0, 0, 0} }, // 水狐,
+            // { 110701, new[] {0, 0, 0} }, // 生菜,
+            // { 110801, new[] {0, 0, 0} }, // 华哥,
+            // { 110901, new[] {0, 0, 0} }, // 切噜,
+            // { 111001, new[] {0, 0, 0} }, // 优妮,
+            // { 111101, new[] {0, 0, 0} }, // mcw,
+            { 111201, new[] { 4107302, 4201301, 4303302 } }, // 瓜炸,
+            // { 111301, new[] {0, 0, 0} }, // 瓜兔,
+            // { 111401, new[] {0, 0, 0} }, // 露娜,
+            // { 111501, new[] {0, 0, 0} }, // 圣克,
+            // { 111601, new[] {0, 0, 0} }, // 圣望,
+            { 111701, new[] { 4109501, 4204401, 4304512 } }, // 圣伊,
+            // { 111801, new[] {0, 0, 0} }, // 春吃,
+            // { 111901, new[] {0, 0, 0} }, // 春妈,
+            // { 112001, new[] {0, 0, 0} }, // 春黑,
+            // { 112101, new[] {0, 0, 0} }, // 春女仆,
+            { 112201, new[] { 4109501, 4203401, 4305514 } }, // 魔驴,
+            { 112301, new[] { 4106301, 4201301, 4301301 } }, // 魔栞,
+            // { 112401, new[] {0, 0, 0} }, // 卯月,
+            // { 112501, new[] {0, 0, 0} }, // 凛,
+            // { 112601, new[] {0, 0, 0} }, // 未央,
+            // { 112701, new[] {0, 0, 0} }, // 武松,
+            // { 112801, new[] {0, 0, 0} }, // 牛叉,
+            // { 112901, new[] {0, 0, 0} }, // 爽弓,
+            { 113001, new[] { 4104302, 4201303, 4303302 } }, // 路人兔,
+            // { 113101, new[] {0, 0, 0} }, // 水流夏,
+            // { 113201, new[] {0, 0, 0} }, // 水中二,
+            // { 113301, new[] {0, 0, 0} }, // 水77香,
+            { 113401, new[] { 4109501, 4204401, 4304512 } }, // 水星,
+            // { 113501, new[] {0, 0, 0} }, // 水圣母,
+            // { 113601, new[] {0, 0, 0} }, // 水黑骑,
+            // { 113701, new[] {0, 0, 0} }, // 天妹,
+            // { 113801, new[] {0, 0, 0} }, // 天姐,
+            // { 113901, new[] {0, 0, 0} }, // 鬼裁,
+            // { 114001, new[] {0, 0, 0} }, // 鬼剑,
+            // { 114101, new[] {0, 0, 0} }, // 瓜虎,
+            // { 114201, new[] {0, 0, 0} }, // 魔二力,
+            // { 114301, new[] {0, 0, 0} }, // 魔智,
+            // { 114401, new[] {0, 0, 0} }, // 圣哈,
+            // { 114501, new[] {0, 0, 0} }, // 圣电,
+            // { 114601, new[] {0, 0, 0} }, // 蛋黄,
+            { 114701, new[] { 4103301, 4201301, 4302301 } }, // 512,
+            // { 115001, new[] {0, 0, 0} }, // 春花,
+            // { 115501, new[] {0, 0, 0} }, // 礼妈,
+            // { 115601, new[] {0, 0, 0} }, // 礼田,
+            // { 115701, new[] {0, 0, 0} }, // 水驴,
+            // { 115801, new[] {0, 0, 0} }, // 灰羊,
+            // { 115901, new[] {0, 0, 0} }, // 灰狼,
+            // { 116001, new[] {0, 0, 0} }, // 灰狐,
+            // { 116201, new[] {0, 0, 0} }, // 圣华,
+            // { 116301, new[] {0, 0, 0} }, // 圣切噜,
+            // { 116401, new[] {0, 0, 0} }, // 圣优妮,
+            // { 116501, new[] {0, 0, 0} }, // 时空龙锤,
+            // { 116601, new[] {0, 0, 0} }, // 时空龙拳,
+            // { 116701, new[] {0, 0, 0} }, // 工菜,
+            // { 116801, new[] {0, 0, 0} }, // 工猫,
+            // { 116901, new[] {0, 0, 0} }, // 电子龙,
+            // { 117001, new[] {0, 0, 0} }, // 水病娇,
+            // { 117101, new[] {0, 0, 0} }, // 水姐,
+            // { 117201, new[] {0, 0, 0} }, // 水望,
+            // { 117301, new[] { 4110303, 4203302, 4305302 } }, // 水千,
+            // { 117401, new[] {0, 0, 0} }, // 水裁,
+            { 117501, new[] { 4102303, 4201301, 4303302 } }, // 江月,
+            // { 117601, new[] {0, 0, 0} }, // 江雪,
+            // { 117701, new[] {0, 0, 0} }, // 瓜狗,
+            // { 117801, new[] {0, 0, 0} }, // 瓜扇,
+            // { 117901, new[] {0, 0, 0} }, // 瓜爆,
+            // { 118001, new[] {0, 0, 0} }, // 富婆,
+            // { 118101, new[] {0, 0, 0} }, // 兰法,
+            // { 118201, new[] {0, 0, 0} }, // 坏女人,
+            { 118501, new[] { 4110303, 4203302, 4305302 } }, // 花凛,
+            { 118601, new[] { 4110501, 4203302, 4305402 } }, // 蚊子,
+            // { 119001, new[] {0, 0, 0} }, // 黑老师,
+            // { 119101, new[] {0, 0, 0} }, // 黑m,
+            // { 119201, new[] { 4104302, 4202302, 4303302 } }, // 圣牛,
+            // { 119301, new[] {0, 0, 0} }, // 弹弓,
+            // { 119901, new[] {0, 0, 0} }, // 但丁,
+            { 120001, new[] { 4102303, 4202302, 4303302 } }, // 黑姐,
+            // { 120701, new[] {0, 0, 0} }, // 春菲,
+            // { 120801, new[] {0, 0, 0} }, // 春流夏,
+            // { 120901, new[] {0, 0, 0} }, // 春伊,
+            // { 121001, new[] {0, 0, 0} }, // 超吃,
+            // { 121101, new[] {0, 0, 0} }, // 超猫,
+            // { 121201, new[] {0, 0, 0} }, // 超晶,
+            { 121301, new[] { 4105402, 4201303, 4302301 } }, // 舞铃,
+            // { 121401, new[] {0, 0, 0} }, // 车眼,
+            // { 121501, new[] {0, 0, 0} }, // 怪盗妹,
+            // { 121601, new[] {0, 0, 0} }, // 怪盗龙锤,
+            // { 121901, new[] {0, 0, 0} }, // 海中二,
+            // { 122001, new[] {0, 0, 0} }, // 海忍,
+            // { 122101, new[] {0, 0, 0} }, // 野菜,
+            // { 122201, new[] {0, 0, 0} }, // 野骑,
+            // { 122301, new[] {0, 0, 0} }, // 斑比,
+            // { 122401, new[] {0, 0, 0} }, // 水猫拳,
+            // { 122501, new[] {0, 0, 0} }, // 水剑,
+            // { 122601, new[] {0, 0, 0} }, // 水田,
+            // { 122701, new[] {0, 0, 0} }, // scw,
+            // { 122801, new[] {0, 0, 0} }, // 水炸,
+            // { 122901, new[] {0, 0, 0} }, // 水兔,
+            { 123001, new[] { 4110303, 4203302, 4305302 } }, // 爱梅斯,
+            // { 123101, new[] {0, 0, 0} }, // 屁狐,
+            // { 123201, new[] {0, 0, 0} }, // 野锤,
+            { 123301, new[] { 4107302, 4201401, 4301401 } }, // 史莱姆,
+            { 123501, new[] { 4104401, 4202303, 4303401 } }, // 瓜松,
+            // { 123601, new[] {0, 0, 0} }, // 瓜智,
+            // { 123701, new[] { 4110301, 4204301, 4305302 } }, // 瓜七,
+            // { 123801, new[] {0, 0, 0} }, // 兔克,
+            // { 123901, new[] { 4103401, 4201401, 4301401 } }, // 野虎,
+            // { 124001, new[] {0, 0, 0} }, // 圣妹,
+            // { 124101, new[] {0, 0, 0} }, // 圣姐,
+            // { 124201, new[] {0, 0, 0} }, // 白骑,
+            // { 124501, new[] { 4109301, 4203301, 4305302 } }, // 春龙妈,
+            // { 124601, new[] {0, 0, 0} }, // 春母,
+            // { 124701, new[] {0, 0, 0} }, // 春月,
+            // { 124801, new[] {0, 0, 0} }, // 解望,
+            // { 124901, new[] {0, 0, 0} }, // 解龙拳,
+            // { 125001, new[] {0, 0, 0} }, // 513,
+            { 125101, new[] { 4103301, 4201301, 4301301 } }, // 猫咖,
+            // { 125201, new[] {0, 0, 0} }, // 猫二力,
+            // { 125301, new[] {0, 0, 0} }, // 狗妈,
+            // { 125401, new[] {0, 0, 0} }, // 游栞,
+            // { 125501, new[] {0, 0, 0} }, // 魔姬,
+            // { 125601, new[] {0, 0, 0} }, // 鼠鼠,
+            // { 125701, new[] {0, 0, 0} }, // 魔绿,
+            { 125801, new[] { 4105401, 4201401, 4303401 } }, // 莉莉,
+            // { 126001, new[] {0, 0, 0} }, // 可璃亚,
+            // { 126101, new[] { 4110303, 4203302, 4305302 } }, // 猪妹,
+            // { 126201, new[] {0, 0, 0} }, // 礼伊,
+            // { 126301, new[] {0, 0, 0} }, // 礼雪,
+            // { 126401, new[] { 4107302, 4201301, 4301301 } }, // 机娘,
+            // { 126501, new[] {0, 0, 0} }, // 莱莱,
+            // { 126601, new[] {0, 0, 0} }, // 水花,
+            // { 126701, new[] {0, 0, 0} }, // 水哈,
+            // { 126801, new[] {0, 0, 0} }, // 水鬼,
+            // { 126901, new[] {0, 0, 0} }, // 水兰法,
+            { 127001, new[] { 4103501, 4202302, 4302512 } }, // 水m,
+            // { 127101, new[] {0, 0, 0} }, // 水忍,
+            // { 127201, new[] { 4109303, 4203302, 4305302 } }, // 学猫,
+            // { 127301, new[] {0, 0, 0} }, // 学暴,
+            // { 127501, new[] {0, 0, 0} }, // 火电,
+            // { 127601, new[] {0, 0, 0} }, // 流沙,
+            { 127701, new[] { 4110303, 4203302, 4305302 } }, // 琳德,
+            // { 127801, new[] {0, 0, 0} }, // 维尔姆,
+            // { 127901, new[] { 4108303, 4203302, 4302301 } }, // 圣吃,
+            // { 128001, new[] {0, 0, 0} }, // 圣婆,
+            // { 128301, new[] { 4105302, 4202303, 4303302 } }, // 春锤,
+            // { 128401, new[] {0, 0, 0} }, // 春星,
+            // { 128501, new[] { 4109301, 4204301, 4305302 } }, // 春驴,
+            // { 128701, new[] {0, 0, 0} }, // 星猫,
+            { 128801, new[] { 4101403, 4201301, 4301301 } }, // 星剑,
+            // { 128901, new[] {0, 0, 0} }, // 星田,
+            { 129001, new[] { 4109303, 4203302, 4305302 } }, // els,
+            { 129301, new[] { 4105302, 4201303, 4302301 } }, // 水优妮,
+            // { 129401, new[] {0, 0, 0} }, // 水华,
+            // { 129501, new[] {0, 0, 0} }, // 水切噜,
+            { 129601, new[] { 4103303, 4201401, 4301401 } }, // 银莲,
+            { 129701, new[] { 4104402, 4201401, 4303511 } }, // 涅妃,
+            // { 129801, new[] {0, 0, 0} }, // 战狼,
+            // { 129901, new[] { 4105302, 4201301, 4301301 } }, // 战病,
+            // { 130001, new[] {0, 0, 0} }, // 大和,
+            { 130101, new[] { 4105302, 4201301, 4302301 } }, // 若菜,
+            { 130201, new[] { 4102401, 4201401, 4301401 } }, // 吹雪,
+            // { 130701, new[] {0, 0, 0} }, // hcw,
+            // { 130801, new[] { 4110301, 4203301, 4305302 } }, // 花女仆,
+            // { 130901, new[] { 4109301, 4203301, 4305302 } }, // 库露露,
+            { 131001, new[] { 4110501, 4203401, 4305514 } }, // 梦狐,
+            // { 131101, new[] {0, 0, 0} }, // 水涅亚,
+            // { 131201, new[] {0, 0, 0} }, // 水美空,
+            // { 131601, new[] {0, 0, 0} }, // 水莉莉,
+            // { 131701, new[] {0, 0, 0} }, // sms,
+            // { 131801, new[] {0, 0, 0} }, // 水龙妈,
+            { 131901, new[] { 4109501, 4203401, 4304513 } }, // 水emt,
+            { 132001, new[] { 4109501, 4204401, 4305515 } }, // 水多娜,
+            { 132101, new[] { 4105401, 4201401, 4303512 } }, // 水蕾姆,
+            // { 132201, new[] {0, 0, 0} }, // 炼金望,
+            // { 132301, new[] {0, 0, 0} }, // 鹿妹,
+            // { 132501, new[] {0, 0, 0} }, // 苑,
+            // { 132801, new[] {0, 0, 0} }, // 圣莱,
+            // { 132901, new[] {0, 0, 0} }, // 圣老师,
+            // { 133001, new[] {0, 0, 0} }, // 格蕾丝,
+            // { 133101, new[] {0, 0, 0} }, // 紫罗兰,
+            // { 133201, new[] {0, 0, 0} }, // 春二力,
+            // { 133501, new[] {0, 0, 0} }, // 春电,
+            { 133601, new[] { 4107302, 4201301, 4303302 } }, // 美杜莎,
+            // { 133701, new[] {0, 0, 0} }, // 原晶,
+            { 133801, new[] { 4109501, 4204401, 4305515 } }, // 原花,
+            // { 133901, new[] {0, 0, 0} }, // 原克,
+            { 134001, new[] { 4110303, 4203302, 4305302 } }, // 菲欧,
+            // { 134301, new[] {0, 0, 0} }, // 礼兰法,
+            { 134401, new[] { 4109501, 4204401, 4305513 } }, // 礼千,
+            { 134501, new[] { 4109501, 4203401, 4305511 } }, // 火机,
+            // { 134601, new[] {0, 0, 0} }, // 机菜,
+            { 134701, new[] { 4103501, 4201401, 4303511 } }, // 小凤,
+            // { 134801, new[] {0, 0, 0} }, // 光裁,
+            // { 134901, new[] {0, 0, 0} }, // 花音,
+            { 135001, new[] { 4109501, 4203401, 4304513 } }, // sls,
+            { 135101, new[] { 4101501, 4201401, 4302514 } }, // 水菲,
+            // { 135201, new[] {0, 0, 0} }, // 水猪妹,
+            // { 135301, new[] {0, 0, 0} }, // 水盾妹,
+            // { 135401, new[] {0, 0, 0} }, // 水银,
+            // { 135501, new[] {0, 0, 0} }, // 艾拉,
+            // { 135601, new[] {0, 0, 0} }, // 诗夏,
+            // { 135701, new[] {0, 0, 0} }, // 沙猫,
+            // { 135801, new[] {0, 0, 0} }, // 雪女,
+            // { 135901, new[] {0, 0, 0} }, // 鬼妹,
+            // { 136001, new[] {0, 0, 0} }, // 水扇,
+            // { 170101, new[] {0, 0, 0} }, // 环奈,
+            // { 170201, new[] {0, 0, 0} }, // 春环,
+            // { 180101, new[] {0, 0, 0} }, // 火猫,
+            // { 180201, new[] {0, 0, 0} }, // 飞田,
+            // { 180301, new[] { 4101301, 4202303, 4301301 } }, // 风剑,
+            // { 180401, new[] {0, 0, 0} }, // 高达,
+            { 180501, new[] { 4104302, 4201303, 4303302 } }, // 蝶妈,
+            // { 180601, new[] {0, 0, 0} }, // 白猫,
+            // { 180701, new[] {0, 0, 0} }, // 星栞,
+            // { 180801, new[] {0, 0, 0} }, // 小小甜心,
+            // { 180901, new[] {0, 0, 0} }, // 咲哈哈,
+            // { 181001, new[] {0, 0, 0} }, // 龙安,
+            { 181101, new[] { 4102501, 4202401, 4301514 } }, // 琉璃,
+            // { 181201, new[] {0, 0, 0} }, // 白菲,
+        };
+
+        public Dictionary<int, Dictionary<int, int[]>> UnitExEquipSubsDefault = new()
+        {
+            { 100501, new Dictionary<int, int[]> { { 4108501, new[] { 0, 4, 0, 4, 0, 4, 0, 4 } } } }, // 跳跳虎 hp盾牌
+            { 100701, new Dictionary<int, int[]> { { 4108501, new[] { 0, 4, 0, 4, 0, 4, 0, 4 } } } }, // 布丁 hp盾牌
+            { 108901, new Dictionary<int, int[]> { { 4108501, new[] { 0, 4, 0, 4, 0, 4, 0, 4 } } } }, // 春剑 hp盾牌
+            { 118601, new Dictionary<int, int[]> { { 4110501, new[] { 0, 4, 0, 4, 0, 4, 0, 4 } } } }, // 蚊子 hp书
+            { 127001, new Dictionary<int, int[]> { { 4103501, new[] { 0, 4, 0, 4, 0, 4, 0, 4 } } } }, // 水m hp匕首
+            { 131901, new Dictionary<int, int[]> { { 4109501, new[] { 0, 4, 0, 4, 0, 4, 0, 4 } } } }, // 水emt hp法杖
+        };
+
+        public bool TryGetUnitExEquipSubsDefault(int unitId, int exEquipId, out int[] subs)
+        {
+            subs = null;
+            if (UnitExEquipSubsDefault == null ||
+                !UnitExEquipSubsDefault.TryGetValue(unitId, out var unitSubsDefault) ||
+                unitSubsDefault == null ||
+                !unitSubsDefault.TryGetValue(exEquipId, out var configuredSubs) ||
+                configuredSubs == null ||
+                configuredSubs.Length != 8)
+            {
+                return false;
+            }
+
+            subs = configuredSubs.ToArray();
+            return true;
+        }
+
+        public int GetLevelMax(int battleMode, int connectRank = 0)
+        {
+            if (battleMode == 0 && !enableGuildLevelBonus)
+                return playerLevel;
+
+            return playerLevel + (connectRank >= 9 ? 15 : 10);
+        }
+
+        public void ApplyPlayerLevelLimit(int limit, bool setToMaximum = false)
+        {
+            if (limit <= 0)
+                return;
+
+            playerLevel = setToMaximum || playerLevel <= 0
+                ? limit
+                : Math.Min(limit, Math.Max(1, playerLevel));
+        }
+
+        public void ApplyUniqueEqLevelLimit(int limit, bool setToMaximum = false)
+        {
+            if (limit <= 0)
+                return;
+
+            maxUniqueEqLv = setToMaximum || maxUniqueEqLv <= 0
+                ? limit
+                : Math.Min(limit, Math.Max(1, maxUniqueEqLv));
+        }
+
+        public void ApplyPlayerProcessLimit(int limit)
+        {
+            if (limit < MinimumPlayerProcess)
+                return;
+
+            playerProcess = playerProcess <= 0
+                ? limit
+                : Math.Min(limit, Math.Max(MinimumPlayerProcess, playerProcess));
+        }
 
         public int GetMaxRank()
         {
@@ -2137,44 +2987,44 @@ namespace PCRCaculator
         }
         public bool[] GetEquipmentIsAble()
         {
-            bool[] max = new bool[6] { true,true,true,true,true,true };
+            bool[] max = new bool[6] { true, true, true, true, true, true };
             int type = (playerProcess - 15) % 3;
             switch (playerProcess)
             {
                 case 10://8-5
                 case 12://9-5
-                /*case 15://10-5
-                case 18://11-5
-                case 21://12-5
-                case 24://13-5
-                case 27://14-5
-                case 30://15-5
-                case 33://16-5
-                case 36://17-5
-                case 39://18-5*/
+                    /*case 15://10-5
+                    case 18://11-5
+                    case 21://12-5
+                    case 24://13-5
+                    case 27://14-5
+                    case 30://15-5
+                    case 33://16-5
+                    case 36://17-5
+                    case 39://18-5*/
                     max = new bool[6] { false, true, true, true, true, true };
                     break;
                 case 11://9-3
                 case 13://10-3
-                /*case 16://11-3
-                case 19://12-3
-                case 22://13-3
-                case 25://14-3
-                case 28://15-3
-                case 31://16-3
-                case 34://17-3
-                case 37://18-3*/
+                    /*case 16://11-3
+                    case 19://12-3
+                    case 22://13-3
+                    case 25://14-3
+                    case 28://15-3
+                    case 31://16-3
+                    case 34://17-3
+                    case 37://18-3*/
                     max = new bool[6] { false, true, false, true, false, true };
                     break;
                 case 14://10-4
-                /*case 17://11-4
-                case 20://12-4
-                case 23://13-4
-                case 26://14-4
-                case 29://15-4
-                case 32://16-4
-                case 35://17-4
-                case 38://18-4*/
+                    /*case 17://11-4
+                    case 20://12-4
+                    case 23://13-4
+                    case 26://14-4
+                    case 29://15-4
+                    case 32://16-4
+                    case 35://17-4
+                    case 38://18-4*/
                     max = new bool[6] { false, true, false, true, true, true };
                     break;
                 default:
@@ -2188,14 +3038,14 @@ namespace PCRCaculator
                             return new bool[6] { false, true, false, true, true, true };
                     }
                     break;
-            }            
+            }
             return max;
         }
         public string ProcessStr()
         {
-            
+
             int remainder = (playerProcess - 15) % 3;
-            string rankPart="0";
+            string rankPart = "0";
 
             if (remainder == 0)
             {
@@ -2205,12 +3055,12 @@ namespace PCRCaculator
             {
                 rankPart = "3";
             }
-            else if(remainder == 2)
+            else if (remainder == 2)
             {
                 rankPart = "4";
             }
-          string rank = "R"+GetMaxRank().ToString()+"-"+ rankPart;
-          return rank; 
+            string rank = "R" + GetMaxRank().ToString() + "-" + rankPart;
+            return rank;
         }
     }
     /*
@@ -2228,28 +3078,28 @@ namespace PCRCaculator
         public Dictionary<int, string> skillActionDescribe_cn = new Dictionary<int, string>();//技能片段中文描述
 
         public AllData() { }*/
-        /*
-        public AllData(List<string> equipmentDic,
-            List<string> unitRarityDic,
-            List<string> unitStoryDic,
-            Dictionary<int, List<int>> unitStoryEffectDic,
-            List<string> skillDataDic,
-            List<string> skillActionDic,
-            Dictionary<int, string> unitName_cn,
-            Dictionary<int, string[]> skillNameAndDescribe_cn,
-            Dictionary<int, string> skillActionDescribe_cn
-            )
-        {
-            this.equipmentDic = equipmentDic;
-            this.unitRarityDic = unitRarityDic;
-            this.unitStoryDic = unitStoryDic;
-            this.unitStoryEffectDic = unitStoryEffectDic;
-            this.skillDataDic = skillDataDic;
-            this.skillActionDic = skillActionDic;
-            this.unitName_cn = unitName_cn;
-            this.skillNameAndDescribe_cn = skillNameAndDescribe_cn;
-            this.skillActionDescribe_cn = skillActionDescribe_cn;
-        }*/
+    /*
+    public AllData(List<string> equipmentDic,
+        List<string> unitRarityDic,
+        List<string> unitStoryDic,
+        Dictionary<int, List<int>> unitStoryEffectDic,
+        List<string> skillDataDic,
+        List<string> skillActionDic,
+        Dictionary<int, string> unitName_cn,
+        Dictionary<int, string[]> skillNameAndDescribe_cn,
+        Dictionary<int, string> skillActionDescribe_cn
+        )
+    {
+        this.equipmentDic = equipmentDic;
+        this.unitRarityDic = unitRarityDic;
+        this.unitStoryDic = unitStoryDic;
+        this.unitStoryEffectDic = unitStoryEffectDic;
+        this.skillDataDic = skillDataDic;
+        this.skillActionDic = skillActionDic;
+        this.unitName_cn = unitName_cn;
+        this.skillNameAndDescribe_cn = skillNameAndDescribe_cn;
+        this.skillActionDescribe_cn = skillActionDescribe_cn;
+    }*/
     //}
     [Serializable]
     public class UnitPrefabData
@@ -2266,7 +3116,7 @@ namespace PCRCaculator
         public float spineTime_MainSkill2;
         public Dictionary<string, float> all_spineTime_Dic = new Dictionary<string, float>();
         public bool useDefaultDelay;
-        public Dictionary<int, Dictionary<int,bool>> skillExecDependParentaction;
+        public Dictionary<int, Dictionary<int, bool>> skillExecDependParentaction;
         public Dictionary<int, Dictionary<int, bool>> skillExecDependEffect;
         public Dictionary<int, float[]> actionExecTime_Attack;
         public Dictionary<int, float[]> actionExecTime_UB;
@@ -2353,10 +3203,12 @@ namespace PCRCaculator
         public Dictionary<int, EnemyData> MPartsDataDic;
         public MasterEnemyMParts.EnemyMParts mParts;
         public List<List<int>> SemanUBExecTimeList = null;
+        public List<int> SemanUBSequenceData = null;
         public List<List<float>> UBExecTimeList = null;
         public bool isAutoMode = false;
         public bool isSetMode = false;
         public bool isSemanMode = false;
+        public bool useSequenceUB = false;
         public bool forceAutoMode = false;
         public int stopFrame = -1;
         //public bool isViolent = false;
@@ -2366,10 +3218,262 @@ namespace PCRCaculator
         //public bool playAnimation;
         //public int UBTryingCount;
         //public bool useFixedRandomSeed;
-       // public int RandomSeed;
+        // public int RandomSeed;
         //public Dictionary<int, UnitAttackPattern> changedATKPatternDic = new Dictionary<int, UnitAttackPattern>();
         public GuildSettingData SettingData;
         public bool skipping;
     }
 
+    [Serializable]
+    public class TalentSkillNode : IOverride2<TalentSkillNode>
+    {
+        public int node_id { get; set; }
+        public int page_num { get; set; }
+        public int pos_x { get; set; }
+        public int pos_y { get; set; }
+        public List<int> pre_node_ids { get; set; }// 前置节点数组
+        public Dictionary<int, int[]> enhance_level_ids { get; set; } // 强化等级ID字典，键为enhance_level_id，值为对应的enhance_id数组
+        public int icon_id { get; set; }
+        public int title_id { get; set; }
+        public string title_text { get; set; }
+
+        public TalentSkillNode(int nodeId, int pageNum, int posX, int posY, List<int> preNodes, Dictionary<int, int[]> enhanceLevelIds, int iconId, int titleId, string titleText)
+        {
+            node_id = nodeId;
+            page_num = pageNum;
+            pos_x = posX;
+            pos_y = posY;
+            pre_node_ids = preNodes;
+            enhance_level_ids = enhanceLevelIds;
+            icon_id = iconId;
+            title_id = titleId;
+            title_text = titleText;
+        }
+        public void Override2With(TalentSkillNode other)
+        {
+            other.title_text = title_text;
+        }
+    }
+    [Serializable]
+    public class TalentSkillEnhanceData
+    {
+        public int enhance_id { get; set; }
+        public List<int> talent_ids { get; set; }
+        public int parameter_type { get; set; }
+        public int enhance_value { get; set; }
+        public TalentSkillEnhanceData(int enhance_id, List<int> talent_ids, int parameter_type, int enhance_value)
+        {
+            this.enhance_id = enhance_id;
+            this.talent_ids = talent_ids;
+            this.parameter_type = parameter_type;
+            this.enhance_value = enhance_value;
+        }
+    }
+
+    [Serializable]
+    public class TeamSkillNode : IOverride2<TeamSkillNode>
+    {
+        public int node_id { get; set; }
+        public int pos_x { get; set; }
+        public int pos_y { get; set; }
+        public int pre_node_id { get; set; }
+        public Dictionary<int, int[]> enhance_level_ids { get; set; } // 强化等级ID字典，键为enhance_level_id，值为对应的enhance_id数组
+        public int icon_id { get; set; }
+        public int noise_id { get; set; }
+        public int title_id { get; set; }
+        public string title_text { get; set; }
+        public List<int> enhance_ids { get; set; } = new List<int>(); // 强化ID数组
+        public TeamSkillNode(int nodeId, int posX, int posY, int preNode, Dictionary<int, int[]> enhanceLevelIds, int iconId, int noiseId, int titleId, string titleText)
+        {
+            node_id = nodeId;
+            pos_x = posX;
+            pos_y = posY;
+            pre_node_id = preNode;
+            enhance_level_ids = enhanceLevelIds;
+            icon_id = iconId;
+            noise_id = noiseId;
+            title_id = titleId;
+            title_text = titleText;
+        }
+        public void Override2With(TeamSkillNode other)
+        {
+            other.title_text = title_text;
+        }
+    }
+
+    [Serializable]
+    public class TeamSkillEnhanceData
+    {
+        public int enhance_id { get; set; }
+        public List<int> talent_ids { get; set; }
+        public int parameter_type { get; set; }
+        public int enhance_value { get; set; }
+        public TeamSkillEnhanceData(int enhance_id, List<int> talent_ids, int parameter_type, int enhance_value)
+        {
+            this.enhance_id = enhance_id;
+            this.talent_ids = talent_ids;
+            this.parameter_type = parameter_type;
+            this.enhance_value = enhance_value;
+        }
+    }
+
+    // [Serializable]
+    // public class PrincessKnightInfo
+    // {
+    //     public Dictionary<int, int> TalentLevelData { get; set; } = new Dictionary<int, int>();
+    //     public Dictionary<int, Dictionary<int, int>> TalentSkillData { get; set; } = new Dictionary<int, Dictionary<int, int>>();
+    //     public Dictionary<int, Dictionary<int, int>> TeamSkillData { get; set; } = new Dictionary<int, Dictionary<int, int>>();
+
+    //     // 合并后的数据
+    //     public Dictionary<int, Dictionary<int, int>> TalentInfoData { get; private set; } = new Dictionary<int, Dictionary<int, int>>();
+
+    //     // 事件：当数据变化时触发 UI 更新等操作
+    //     public event Action OnDataChanged;
+
+    //     public PrincessKnightInfo()
+    //     {
+    //         InitializeDictionaries();
+    //     }
+
+    //     private void InitializeDictionaries()
+    //     {
+    //         for (int i = 1; i <= 5; i++)
+    //         {
+    //             TalentLevelData[i] = 0;
+    //             TalentSkillData[i] = new Dictionary<int, int>();
+    //             TeamSkillData[i] = new Dictionary<int, int>();
+    //             TalentInfoData[i] = new Dictionary<int, int>();
+    //         }
+    //     }
+
+    //     /// <summary>
+    //     /// 从PlayerSetting加载所有数据
+    //     /// </summary>
+    //     public void LoadFromPlayerSetting(PlayerSetting playerSetting)
+    //     {
+    //         // 加载属性等级数据
+    //         foreach (var kvp in playerSetting.talentLevelDic)
+    //         {
+    //             TalentLevelData[kvp.Key] = kvp.Value;
+    //         }
+    //         UpdateCombinedData();
+    //     }
+
+    //     /// <summary>
+    //     /// 设置属性等级
+    //     /// </summary>
+    //     public void SetTalentLevels(Dictionary<int, int> levels)
+    //     {
+    //         foreach (var kvp in levels)
+    //         {
+    //             TalentLevelData[kvp.Key] = kvp.Value;
+    //         }
+    //         OnDataChanged?.Invoke();
+    //     }
+
+    //     /// <summary>
+    //     /// 获取属性等级
+    //     /// </summary>
+    //     public int GetTalentLevel(int talentId)
+    //     {
+    //         return TalentLevelData.GetValueOrDefault(talentId, 0);
+    //     }
+
+    //     /// <summary>
+    //     /// 获取属性攻击力（属性等级 * 20）
+    //     /// </summary>
+    //     public int GetAttributeAttackPower(int talentId)
+    //     {
+    //         return GetTalentLevel(talentId) * 20;
+    //     }
+
+    //     /// <summary>
+    //     /// 清空所有数据
+    //     /// </summary>
+    //     public void Reset()
+    //     {
+    //         foreach (var dict in TalentSkillData.Values)
+    //             dict.Clear();
+
+    //         foreach (var dict in TeamSkillData.Values)
+    //             dict.Clear();
+
+    //         UpdateCombinedData();
+    //     }
+
+    //     /// <summary>
+    //     /// 添加数据
+    //     /// </summary>
+    //     public void SetData(DataType type, Dictionary<int, Dictionary<int, int>> data)
+    //     {
+    //         var target = type == DataType.TalentSkill ? TalentSkillData : TeamSkillData;
+
+    //         foreach (var dict in target.Values)
+    //             dict.Clear();
+
+    //         foreach (var talentKvp in data)
+    //         {
+    //             if (target.TryGetValue(talentKvp.Key, out var paramDict))
+    //             {
+    //                 foreach (var paramKvp in talentKvp.Value)
+    //                 {
+    //                     paramDict[paramKvp.Key] = paramKvp.Value;
+    //                 }
+    //             }
+    //         }
+
+    //         UpdateCombinedData();
+    //     }
+
+    //     /// <summary>
+    //     /// 更新合并后的数据
+    //     /// </summary>
+    //     public void UpdateCombinedData()
+    //     {
+    //         TalentInfoData = Merge(TalentSkillData, TeamSkillData);
+    //         OnDataChanged?.Invoke();
+    //     }
+
+    //     /// <summary>
+    //     /// 合并属性技能和大师技能数据
+    //     /// </summary>
+    //     public static Dictionary<int, Dictionary<int, int>> Merge(
+    //         Dictionary<int, Dictionary<int, int>> talentData,
+    //         Dictionary<int, Dictionary<int, int>> teamData)
+    //     {
+    //         var merged = new Dictionary<int, Dictionary<int, int>>();
+
+    //         for (int i = 1; i <= 5; i++)
+    //         {
+    //             merged[i] = new Dictionary<int, int>();
+
+    //             if (talentData != null && talentData.TryGetValue(i, out var talentParams))
+    //             {
+    //                 foreach (var kvp in talentParams)
+    //                 {
+    //                     merged[i][kvp.Key] = kvp.Value;
+    //                 }
+    //             }
+
+    //             if (teamData != null && teamData.TryGetValue(i, out var teamParams))
+    //             {
+    //                 foreach (var kvp in teamParams)
+    //                 {
+    //                     merged[i][kvp.Key] = merged[i].GetValueOrDefault(kvp.Key) + kvp.Value;
+    //                 }
+    //             }
+    //         }
+
+    //         return merged;
+    //     }
+
+    //     /// <summary>
+    //     /// 数据来源枚举
+    //     /// </summary>
+    //     public enum DataType
+    //     {
+    //         TalentSkill,
+    //         TeamSkill
+    //     }
+    // }
 }

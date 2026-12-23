@@ -19,6 +19,8 @@ namespace Elements
     {
         private const int TOUGH_VALUE = 99;
         private const int NO_MOTION_VALUE = 1;
+        private int actionCountWaveReset; // 0x1C4
+
         public override void ExecActionOnWaveStart(Skill _skill, UnitCtrl _source, UnitActionController _sourceActionController)
         {
             base.ExecActionOnWaveStart(_skill, _source, _sourceActionController);
@@ -26,7 +28,7 @@ namespace Elements
             eTriggerType actionDetail = (eTriggerType)base.ActionDetail1;
             if (actionDetail == eTriggerType.BREAK)
             {
-                _source.PartsBreakTimeDictionary.Add(partsData.Index, base.Value[eValueNumber.VALUE_3]);
+                _source.PartsBreakTimeDictionary.Add(partsData.Index, (float)base.Value[eValueNumber.VALUE_3]);
             }
         }
         public override void ExecActionOnStart(
@@ -49,12 +51,22 @@ namespace Elements
             }
             bool actionDone = false;
             int actionCount = 0;
+            float TriggerRandom()
+            {
+                var randomData = new RandomData(_source, null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f);
+                return BattleManager.Random(0.0f, 1f, ref randomData);
+            }
+            float DamagedHpTriggerRandom()
+            {
+                var randomData = new RandomData(_source, target, ActionId, 17, base.Value[eValueNumber.VALUE_1] / 100f, 0);
+                return BattleManager.Random(0f, 1f, ref randomData);
+            }
             switch (ActionDetail1)
             {
                 case 1:
                     target.OnDodge += () =>
                     {
-                        float num = BattleManager.Random(0.0f, 1f, new RandomData(_source, null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f));
+                        float num = TriggerRandom();
                         if (_source.TargetEnemyList.Count == 0 || judgeSilenceOrToad(_source) || _source.CurrentState == UnitCtrl.ActionState.SKILL && _source.CurrentSkillId == _skill.SkillId || num > (double)Value[eValueNumber.VALUE_1] / 100.0)
                             return;
                         if (_source.GetCurrentSpineCtrl().IsAnimation(_skill.AnimId, _skill.SkillNum))
@@ -68,7 +80,7 @@ namespace Elements
                     {
                         if (!byAtack)
                             return;
-                        float num = BattleManager.Random(0.0f, 1f, new RandomData(_source,null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f));
+                        float num = TriggerRandom();
                         if (_source.TargetEnemyList.Count == 0 || judgeSilenceOrToad(_source) || _source.CurrentState == UnitCtrl.ActionState.SKILL && _source.CurrentSkillId == _skill.SkillId || num > (double)Value[eValueNumber.VALUE_1] / 100.0)
                             return;
                         if (_source.GetCurrentSpineCtrl().IsAnimation(_skill.AnimId, _skill.SkillNum))
@@ -84,7 +96,7 @@ namespace Elements
                         target.HasUnDeadTime = true;
                     target.OnHpChange = (byAttack, damage, critical) =>
                     {
-                        float num = BattleManager.Random(0.0f, 1f, new RandomData(_source, null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f));
+                        float num = TriggerRandom();
                         if (_source.HasUnDeadTime)
                         {
                             if (_source.UnDeadTimeHitCount > 1)
@@ -137,8 +149,7 @@ namespace Elements
                         //if (target.EnemyPoint != 0 && this.battleManager.FICLPNJNOEP >= (int) HatsuneUtility.GetHatsuneSpecialBattle().purpose_count || this.judgeSilenceOrToad(_source))
                         // return;
                         _source.SkillUseCount[_skill.SkillId]++;
-                        if (BattleManager.Random(0.0f, 1f,
-                                new RandomData(_source, null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f)) <= (double)Value[eValueNumber.VALUE_1] / 100.0)
+                        if (TriggerRandom() <= (double)Value[eValueNumber.VALUE_1] / 100.0)
                         {
                             if (ActionDetail3 != 0 && actionCount >= ActionDetail3)
                                 return;
@@ -163,8 +174,7 @@ namespace Elements
                 case 5:
                     target.OnDamage += (byAtack, damage, critical) =>
                     {
-                        if (_source.IsDead || _source.IdleOnly || (judgeSilenceOrToad(_source) || !critical) || BattleManager.Random(0.0f, 1f,
-                                new RandomData(_source, null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f)) > (double)Value[eValueNumber.VALUE_1] / 100.0)
+                        if (_source.IsDead || _source.IdleOnly || (judgeSilenceOrToad(_source) || !critical) || TriggerRandom() > (double)Value[eValueNumber.VALUE_1] / 100.0)
                             return;
                         if ((double)Value[eValueNumber.VALUE_4] != 1.0)
                         {
@@ -185,8 +195,7 @@ namespace Elements
                             if (!summonUnit.Value.IsDead)
                                 flag = true;
                         }
-                        if (!flag || _source.IsDead || (_source.IdleOnly || judgeSilenceOrToad(_source)) || (!critical || BattleManager.Random(0.0f, 1f,
-                                new RandomData(_source, null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f)) > (double)Value[eValueNumber.VALUE_1] / 100.0))
+                        if (!flag || _source.IsDead || (_source.IdleOnly || judgeSilenceOrToad(_source)) || (!critical || TriggerRandom() > (double)Value[eValueNumber.VALUE_1] / 100.0))
                             return;
                         _source.CancelByAwake = true;
                         _source.CurrentTriggerSkillId = _skill.SkillId;
@@ -200,7 +209,7 @@ namespace Elements
                         if (!judgeSilenceOrToad(_source) && !used && _limitTime <= Value[eValueNumber.VALUE_3])
                         {
                             used = true;
-                        if (BattleManager.Random(0.0f, 1f, new RandomData(_source, null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f)) > (double)Value[eValueNumber.VALUE_1] / 100.0)
+                        if (TriggerRandom() > (double)Value[eValueNumber.VALUE_1] / 100.0)
                             return;
                         _source.CancelByAwake = true;
                         _source.CurrentTriggerSkillId = _skill.SkillId;
@@ -222,9 +231,10 @@ namespace Elements
                         if (judgeSilenceOrToad(_source) || used2 || (!_source.IsStealth || _source.ActionsTargetOnMe.Count != 0))
                             return;
                         used2 = true;
-                        if (BattleManager.Random(0.0f, 1f, new RandomData(_source, null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f)) > (double)Value[eValueNumber.VALUE_1] / 100.0)
+                        if (TriggerRandom() > (double)Value[eValueNumber.VALUE_1] / 100.0)
                             return;
                         _source.CancelByAwake = true;
+                        _source.TriggerStealthUnableStateBarrier = true;
                         _source.CurrentTriggerSkillId = _skill.SkillId;
                         _source.SetState(UnitCtrl.ActionState.SKILL, _skillId: _skill.SkillId);
                     };
@@ -236,8 +246,7 @@ namespace Elements
                         var point = parts.BreakPoint;
                         if (parts.BreakPoint != 0 || parts.IsBreak ||
                             (judgeSilenceOrToad(_source) || battleManager.ChargeSkillTurn != eChargeSkillTurn.NONE) ||
-                            BattleManager.Random(0.0f, 1f,
-                                new RandomData(_source, null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f)) >
+                            TriggerRandom() >
                             (double) Value[eValueNumber.VALUE_1] / 100.0)
                         {
                             if (parts.IsBreak ||
@@ -245,6 +254,7 @@ namespace Elements
                                  battleManager.ChargeSkillTurn != eChargeSkillTurn.NONE))
                                 return;
 
+#if !NO_PROB_EVENT
                             GuildCalculator.Instance.dmglist.Add(new ProbEvent
                             {
                                 unit = _source.UnitNameEx,
@@ -253,8 +263,10 @@ namespace Elements
                                 description = $"({BattleHeaderController.CurrentFrameCount}){_source.UnitNameEx}的第{parts.Index}个部位提前break",
                                 isProb = true
                             });
+#endif
                             return;
                         }
+#if !NO_PROB_EVENT
                         GuildCalculator.Instance.dmglist.Add(new ProbEvent
                         {
                             unit = _source.UnitNameEx,
@@ -263,20 +275,20 @@ namespace Elements
                             description = $"({BattleHeaderController.CurrentFrameCount}){_source.UnitNameEx}的第{parts.Index}个部位未break",
                             isProb = true
                         });
+#endif
                         _source.AppendBreakLog(parts.BreakSource);
                         parts.IsBreak = true;
                         parts.OnBreak.Call();
                         parts.SetBreak(true,
                             //this.battleManager.UnitUiCtrl.transform
                             battleManager.transform);
-                        _source.AppendCoroutine(_source.UpdateBreak(Value[eValueNumber.VALUE_3], parts), ePauseType.SYSTEM);
+                        _source.AppendCoroutine(_source.UpdateBreak((float)Value[eValueNumber.VALUE_3], parts), ePauseType.SYSTEM);
                     };
                     break;
                 case 10:
                     target.OnSlipDamage += () =>
                     {
-                        if (_source.TargetEnemyList.Count == 0 || judgeSilenceOrToad(_source) || _source.CurrentState == UnitCtrl.ActionState.SKILL && _source.CurrentSkillId == _skill.SkillId || BattleManager.Random(0.0f, 1f,
-                                new RandomData(_source, null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f)) > (double)Value[eValueNumber.VALUE_1] / 100.0)
+                        if (_source.TargetEnemyList.Count == 0 || judgeSilenceOrToad(_source) || _source.CurrentState == UnitCtrl.ActionState.SKILL && _source.CurrentSkillId == _skill.SkillId || TriggerRandom() > (double)Value[eValueNumber.VALUE_1] / 100.0)
                             return;
                         if ((double)Value[eValueNumber.VALUE_4] != 1.0 && _source.GetCurrentSpineCtrl().IsAnimation(_skill.AnimId, _skill.SkillNum))
                             _source.SetState(UnitCtrl.ActionState.SKILL, _skillId: _skill.SkillId);
@@ -287,8 +299,7 @@ namespace Elements
                 case 11:
                     target.OnBreakAll += () =>
                     {
-                        if (judgeSilenceOrToad(_source) || BattleManager.Random(0.0f, 1f,
-                                new RandomData(_source, null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f)) > (double)Value[eValueNumber.VALUE_1] / 100.0)
+                        if (judgeSilenceOrToad(_source) || TriggerRandom() > (double)Value[eValueNumber.VALUE_1] / 100.0)
                             return;
                         if ((double)Value[eValueNumber.VALUE_4] != 1.0 && _source.GetCurrentSpineCtrl().IsAnimation(_skill.AnimId, _skill.SkillNum))
                             _source.SetState(UnitCtrl.ActionState.SKILL, _skillId: _skill.SkillId);
@@ -301,8 +312,7 @@ namespace Elements
                         UnitCtrl unitCtrl8 = target;
                         unitCtrl8.OnDamage = (UnitCtrl.OnDamageDelegate)Delegate.Combine(unitCtrl8.OnDamage, (UnitCtrl.OnDamageDelegate)delegate
                         {
-                            if (!_source.IsDead && !_source.IdleOnly && !judgeSilenceOrToad(_source) && BattleManager.Random(0f, 1f,
-                            new RandomData(_source, null, ActionId, 17, Value[eValueNumber.VALUE_1] / 100.0f)) > (double)Value[eValueNumber.VALUE_1] / 100.0)
+                            if (!_source.IsDead && !_source.IdleOnly && !judgeSilenceOrToad(_source) && TriggerRandom() > (double)Value[eValueNumber.VALUE_1] / 100.0)
 
                             {
                             if (base.Value[eValueNumber.VALUE_4] != 1f)
@@ -352,7 +362,7 @@ namespace Elements
                         bool actionDoing = false;
                         target.OnHpChangeForDamagedHP = delegate
                         {
-                            float num5 = BattleManager.Random(0f, 1f,new RandomData(_source,target,ActionId,17, base.Value[eValueNumber.VALUE_1] / 100f, 0));
+                            float num5 = DamagedHpTriggerRandom();
                             if (!judgeSilenceOrToad(_source) && !_source.IsUnableActionState() && !_source.IsDead && !(num5 > base.Value[eValueNumber.VALUE_1] / 100f))
                             {
                                 int iForAction = default(int);
@@ -418,6 +428,60 @@ namespace Elements
                         };
                         break;
                     }
+                case 14:
+                    foreach (var actionParameter in _skill.ActionParameters)
+                    {
+                        actionParameter.IgnoreTriggerCausedByTrigger = true;
+                    }
+                    target.OnDamageForExecToSource += (DamageData damageData, ActionParameter actionParameter) => 
+                    {
+                        if (ActionDetail3 == 0 || ActionDetail3 != actionCountWaveReset)
+                        {
+                            var source = damageData.Source;
+                            if (source == null || actionParameter == null)
+                                return;
+                            if (actionParameter.IgnoreTriggerCausedByTrigger)
+                                return;
+                            if (actionParameter.AlreadyTriggeredActions.Contains(this))
+                                return;
+                            var p = Value[eValueNumber.VALUE_1] / 100f;
+                            float num5 = DamagedHpTriggerRandom();
+                            if (p < num5)
+                                return;
+                            actionParameter.AlreadyTriggeredActions.Add(this);
+                            actionCountWaveReset++;
+                            Action<bool> callback = (bool _waitUbTurn) =>
+                            {
+                                uint actionType = (uint)damageData.ActionType;
+                                bool inRange = actionType <= 0x2F;
+                                long mask = (1L << (int)actionType) & 0xC00000000002L;
+
+                                if (inRange && mask != 0)
+                                {
+                                    var targetPart = damageData.Source.GetIndexSmallestParts();
+                                    _source.ExecSkillWithTargetParts(_skill, targetPart);
+                                    return;
+                                }
+                            };
+                            if (_source.CurrentState == UnitCtrl.ActionState.SKILL_1)
+                            {
+                                _source.AppendCoroutine(waitStateIdle(callback, _source), ePauseType.SYSTEM, _source);
+                            }
+                            else if (battleManager.ChargeSkillTurn == eChargeSkillTurn.NONE)
+                            {
+                                callback?.Invoke(false);
+                            }
+                            else
+                            {
+                                _source.AppendCoroutine(waitChargeSkillTurnNone(callback, _source), ePauseType.SYSTEM, _source);
+                            }
+                        }
+
+                    };
+                    break;
+                default:
+                    UnityEngine.Debug.LogError("未知的Trigger类型: " + ActionDetail1);
+                    return;
 
             }
         }
@@ -439,7 +503,7 @@ namespace Elements
                 yield return null;
             }
             while (triggerAction.battleManager.ChargeSkillTurn != eChargeSkillTurn.NONE);
-            if ((double)triggerAction.Value[eValueNumber.VALUE_3] == 0.0 || (long)_source.Hp != 0L)
+            if ((double)triggerAction.Value[eValueNumber.VALUE_3] == 0.0 || (long)_source.Hp > 0L)
                 _callback.Call(true);
         }
 
@@ -451,7 +515,7 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+          ValueDictionary _valueDictionary)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
             eTriggerType actionDetail = (eTriggerType)base.ActionDetail1;
@@ -467,21 +531,24 @@ namespace Elements
                 unitCtrlList.Remove(_source);
             BattleManager.Instance.QueueUpdateSkillTarget();
             _source.IsDead = true;
+            battleManager.CheckAcnLosingBattleFinish();
             _source.CureAllAbnormalState();
-            /*foreach (SkillEffectCtrl repeatEffect in _source.RepeatEffectList)
+            // ChangeColorEffect is not represented by the calculator runtime; every local repeat effect follows the native cleanup branch.
+            foreach (SkillEffectCtrl repeatEffect in _source.RepeatEffectList)
             {
-              if (!(repeatEffect is ChangeColorEffect))
                 repeatEffect.SetTimeToDie(true);
-            }*/
+            }
             battleManager.CallbackFadeOutDone(_source);
             battleManager.CallbackDead(_source);
             _source.gameObject.SetActive(false);
+            if (_source.EnemyPoint != 0)
+                battleManager.SubstructEnemyPoint(_source.EnemyPoint);
         }
 
         public override void SetLevel(float _level)
         {
             base.SetLevel(_level);
-            Value[eValueNumber.VALUE_1] = (float)(MasterData.action_value_1 + MasterData.action_value_2 * _level);
+            Value[eValueNumber.VALUE_1] = MasterData.action_value_1 + MasterData.action_value_2 * _level;
         }
 
         private enum eTriggerType
@@ -497,8 +564,9 @@ namespace Elements
             BREAK = 9,
             SLIP_DAMAGE = 10, // 0x0000000A
             ALL_BREAK = 11, // 0x0000000B
-            DAMAGED_2,
-            DAMAGED_HP
+            DAMAGED_2 = 12,
+            DAMAGED_HP = 13,
+            DAMAGED_FOR_EXEC_TO_SOURCE = 14
         }
     }
 }

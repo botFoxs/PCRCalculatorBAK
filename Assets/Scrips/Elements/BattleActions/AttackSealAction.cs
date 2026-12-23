@@ -28,7 +28,7 @@ namespace Elements
       Skill _skill,
       float _starttime,
       Dictionary<int, bool> _enabledChildAction,
-      Dictionary<eValueNumber, FloatWithEx> _valueDictionary,
+      ValueDictionary _valueDictionary,
       System.Action<string> action)
     {
       base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
@@ -68,14 +68,14 @@ namespace Elements
       }
       if (dataDictionary.ContainsKey(_source) && dataDictionary[_source].ContainsKey(ActionId))
       {
-        dataDictionary[_source][ActionId].LimitTime = _valueDictionary[eValueNumber.VALUE_5];
+        dataDictionary[_source][ActionId].LimitTime = (float)_valueDictionary[eValueNumber.VALUE_5];
       }
       else
       {
         AttackSealData _attackSealData = new AttackSealData
         {
-          SealEffectTime = _valueDictionary[eValueNumber.VALUE_3],
-          LimitTime = _valueDictionary[eValueNumber.VALUE_5],
+          SealEffectTime = (float)_valueDictionary[eValueNumber.VALUE_3],
+          LimitTime = (float)_valueDictionary[eValueNumber.VALUE_5],
           IconType = key,
           ActionId = ActionId,
           ExecConditionType = (AttackSealData.eExecConditionType) ActionDetail1
@@ -90,7 +90,11 @@ namespace Elements
           });
         else
           dataDictionary[_source].Add(ActionId, _attackSealData);
-        _sourceActionController.AppendCoroutine(updateAttackSealData(_attackSealData, _source, () => dataDictionary[_source].Remove(ActionId)), ePauseType.SYSTEM, _source);
+        _sourceActionController.AppendCoroutine(updateAttackSealData(_attackSealData, _source, () =>
+        {
+          if (dataDictionary.ContainsKey(_source))
+            dataDictionary[_source].Remove(ActionId);
+        }), ePauseType.SYSTEM, _source);
       }
       action($"每{(AttackSealData.eExecConditionType)ActionDetail1}增加标记");
         }
@@ -115,8 +119,8 @@ namespace Elements
     public override void SetLevel(float _level)
     {
       base.SetLevel(_level);
-      Value[eValueNumber.VALUE_3] = (float)(MasterData.action_value_3 + MasterData.action_value_4 * _level);
-      Value[eValueNumber.VALUE_5] = (float)(MasterData.action_value_5 + MasterData.action_value_6 * _level);
+      Value[eValueNumber.VALUE_3] = MasterData.action_value_3 + MasterData.action_value_4 * _level;
+      Value[eValueNumber.VALUE_5] = MasterData.action_value_5 + MasterData.action_value_6 * _level;
         }
 
     public enum eExecConditionType

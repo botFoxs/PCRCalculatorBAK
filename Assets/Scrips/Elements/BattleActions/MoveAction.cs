@@ -7,6 +7,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using Elements.Battle;
 using UnityEngine;
 
 namespace Elements
@@ -38,7 +39,7 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary, Action<string> action)
+          ValueDictionary _valueDictionary, Action<string> action)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
             if (ActionDetail2 != 0)
@@ -60,7 +61,7 @@ namespace Elements
                 case 2:
                     if (_num % 2 == 0)
                     {
-                        sourceTransform.localPosition += new Vector3(_source.IsLeftDir ? -_valueDictionary[eValueNumber.VALUE_1] : (float)_valueDictionary[eValueNumber.VALUE_1], 0.0f, 0.0f);
+                        sourceTransform.localPosition += new Vector3((float)(_source.IsLeftDir ? -_valueDictionary[eValueNumber.VALUE_1] : (float)_valueDictionary[eValueNumber.VALUE_1]), 0.0f, 0.0f);
                         OnActionEnd = () =>
                         {
                             sourceTransform.localPosition = _skill.OwnerReturnPosition;
@@ -77,21 +78,21 @@ namespace Elements
                     _sourceActionController.AppendCoroutine(resetPositionY(_skill, _source), ePauseType.SYSTEM, _skill.BlackOutTime > 0.0 ? _source : null);
                     break;
                 case 4:
-                    _source.transform.localPosition += new Vector3(_source.IsLeftDir ? -_valueDictionary[eValueNumber.VALUE_1] : (float)_valueDictionary[eValueNumber.VALUE_1], 0.0f, 0.0f);
+                    _source.transform.localPosition += new Vector3((float)(_source.IsLeftDir ? -_valueDictionary[eValueNumber.VALUE_1] : (float)_valueDictionary[eValueNumber.VALUE_1]), 0.0f, 0.0f);
                     break;
                 case 5:
                     _source.PlayAnimeNoOverlap(_skill.AnimId, _skill.SkillNum, 1, _isLoop: true);
                     _sourceActionController.CreateNormalPrefabWithTargetMotion(_skill, 1, false);
-                    _sourceActionController.AppendCoroutine(targetMoveByVerocity(_valueDictionary[eValueNumber.VALUE_1], _valueDictionary[eValueNumber.VALUE_2], _target, _sourceActionController, _source, _skill), ePauseType.SYSTEM, _skill.BlackOutTime > 0.0 ? _source : null);
+                    _sourceActionController.AppendCoroutine(targetMoveByVerocity((float)_valueDictionary[eValueNumber.VALUE_1], (float)_valueDictionary[eValueNumber.VALUE_2], _target, _sourceActionController, _source, _skill), ePauseType.SYSTEM, _skill.BlackOutTime > 0.0 ? _source : null);
                     break;
                 case 6:
                     _source.PlayAnimeNoOverlap(_skill.AnimId, _skill.SkillNum, 1, _isLoop: true);
-                    _sourceActionController.AppendCoroutine(absoluteMoveByVerocity(_valueDictionary[eValueNumber.VALUE_1], _valueDictionary[eValueNumber.VALUE_2], _sourceActionController, _source, _skill), ePauseType.SYSTEM, _skill.BlackOutTime > 0.0 ? _source : null);
+                    _sourceActionController.AppendCoroutine(absoluteMoveByVerocity((float)_valueDictionary[eValueNumber.VALUE_1], (float)_valueDictionary[eValueNumber.VALUE_2], _sourceActionController, _source, _skill), ePauseType.SYSTEM, _skill.BlackOutTime > 0.0 ? _source : null);
                     break;
                 case 7:
                     if (_num % 2 == 0)
                     {
-                        sourceTransform.localPosition += new Vector3(_source.IsOther ? -_valueDictionary[eValueNumber.VALUE_1] : (float)_valueDictionary[eValueNumber.VALUE_1], 0.0f, 0.0f);
+                        sourceTransform.localPosition += new Vector3((float)(_source.IsOther ? -_valueDictionary[eValueNumber.VALUE_1] : (float)_valueDictionary[eValueNumber.VALUE_1]), 0.0f, 0.0f);
                         _source.SetDirectionAuto();
                         break;
                     }
@@ -128,7 +129,7 @@ namespace Elements
             float startPosx = sourceTransform.localPosition.x;
             while (true)
             {
-                sourceTransform.localPosition += new Vector3((!_source.IsLeftDir ? _speed : -_speed) * moveAction.battleManager.DeltaTime_60fps, 0.0f, 0.0f);
+                sourceTransform.localPosition += new Vector3((!_source.IsLeftDir ? _speed : -_speed) * BattleManager.DeltaTime_60fps, 0.0f, 0.0f);
                 if (Mathf.Abs(startPosx - sourceTransform.localPosition.x) < (double)_distance)
                     yield return null;
                 else
@@ -155,7 +156,7 @@ namespace Elements
             bool isUnionBurst = _skill.SkillId == _source.UnionBurstSkillId;
             while (!_source.IsCancelActionState(isUnionBurst) && (isUnionBurst || !_source.IsUnableActionState()))
             {
-                sourceTransform.localPosition += new Vector3((!isRight ? -_sub : _sub) * moveAction.battleManager.DeltaTime_60fps, 0.0f, 0.0f);
+                sourceTransform.localPosition += new Vector3((!isRight ? -_sub : _sub) * BattleManager.DeltaTime_60fps, 0.0f, 0.0f);
                 if ((_target.GetLocalPosition().x - (double)sourceTransform.localPosition.x) * (isRight ? 1.0 : -1.0) <= _main)
                 {
                     _sourceUnitActionController.MoveEnd = true;
@@ -210,7 +211,7 @@ namespace Elements
             bool isRight = sourceTransform.localPosition.x < (double)_skill.OwnerReturnPosition.x;
             while (true)
             {
-                sourceTransform.localPosition += new Vector3((!isRight ? -_velocity : _velocity) * moveAction.battleManager.DeltaTime_60fps, 0.0f, 0.0f);
+                sourceTransform.localPosition += new Vector3((!isRight ? -_velocity : _velocity) * BattleManager.DeltaTime_60fps, 0.0f, 0.0f);
                 if ((_skill.OwnerReturnPosition.x - (double)sourceTransform.localPosition.x) * (isRight ? 1.0 : -1.0) >= 0.0 && !BattleUtil.Approximately(_skill.OwnerReturnPosition.x, sourceTransform.localPosition.x))
                     yield return null;
                 else
@@ -252,7 +253,7 @@ namespace Elements
           UnitCtrl _source,
           BasePartsData _target,
           UnitActionController _sourceActionController,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary) => new Vector3((float)((_source.IsLeftDir ? 1.0 : -1.0) * ((double)_valueDictionary[eValueNumber.VALUE_1] + Math.Sign(_valueDictionary[eValueNumber.VALUE_1]) * (_target.GetBodyWidth() / 2.0 + _source.BodyWidth / 2.0))), 0.0f, 0.0f);
+          ValueDictionary _valueDictionary) => new Vector3((float)((_source.IsLeftDir ? 1.0 : -1.0) * ((double)_valueDictionary[eValueNumber.VALUE_1] + Math.Sign(_valueDictionary[eValueNumber.VALUE_1]) * (_target.GetBodyWidth() / 2.0 + _source.BodyWidth / 2.0))), 0.0f, 0.0f);
 
         private enum eMoveType
         {

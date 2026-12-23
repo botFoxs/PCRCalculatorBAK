@@ -36,10 +36,15 @@ namespace Elements
       Skill _skill,
       float _starttime,
       Dictionary<int, bool> _enabledChildAction,
-      Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+      ValueDictionary _valueDictionary)
     {
             /*if (_target.Owner.IsDead)
               return;
+            if (_target.Owner.IsUnbeatableForAutoRevival())
+            {
+              _target.Owner.DebugLog("目标处于行动不能免疫效果，变青蛙无效!");
+              return;
+            }
             if (_target.Owner.ToadDatas.Count > 0)
             {
               ToadData toadData = _target.Owner.ToadDatas[0];
@@ -109,7 +114,7 @@ namespace Elements
       ToadData _toadData,
       BasePartsData _target,
       Skill _skill,
-      Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+      ValueDictionary _valueDictionary)
     {
       ToadAction toadAction = this;
       while (_toadData.Timer <= (double) _valueDictionary[eValueNumber.VALUE_1] || _target.Owner.CurrentState != UnitCtrl.ActionState.IDLE)
@@ -206,6 +211,6 @@ namespace Elements
       }
     }
 
-    public override void SetLevel(float _level) => Value[eValueNumber.VALUE_1] = (float) (MasterData.action_value_1 + MasterData.action_value_2 * _level);
+    public override void SetLevel(float _level) => Value[eValueNumber.VALUE_1] =  (MasterData.action_value_1 + MasterData.action_value_2 * _level);
   }
 }

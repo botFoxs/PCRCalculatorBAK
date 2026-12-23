@@ -4,7 +4,9 @@
 // MVID: 81CDCA9F-D99D-4BB7-B092-3FE4B4616CF6
 // Assembly location: D:\PCRCalculator\解包数据\逆向dll\Assembly-CSharp.dll
 
+using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Elements.Battle;
 
 namespace Elements
@@ -52,10 +54,10 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+          ValueDictionary _valueDictionary)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
-            Dictionary<eValueNumber, FloatWithEx> _addValue = new Dictionary<eValueNumber, FloatWithEx>();
+            ValueDictionary _addValue = new ValueDictionary();
             eValueNumber eValueNumber = (eValueNumber)(ActionDetail2 - 1);
             _addValue.Add(eValueNumber, 0.0f);
             createValue(_source, _skill, _valueDictionary, _addValue, eValueNumber, _target);
@@ -141,34 +143,34 @@ namespace Elements
         protected virtual void createValue(
       UnitCtrl _source,
       Skill _skill,
-      Dictionary<eValueNumber, FloatWithEx> _valueDictionary,
-      Dictionary<eValueNumber, FloatWithEx> _addValue,
+      ValueDictionary _valueDictionary,
+      ValueDictionary _addValue,
       eValueNumber _evalue,
       BasePartsData _target)
         {
-            switch ((int)_valueDictionary[eValueNumber.VALUE_1])
+            switch (BattleUtil.DoubleToInt(_valueDictionary[eValueNumber.VALUE_1]))
             {
-                case 0:
+                case (int)eAdditiveValueType.HP:
                     _addValue[_evalue] = calcHpValue(_source, _valueDictionary);
                     break;
-                case 1:
+                case (int)eAdditiveValueType.DAMAGE:
                     _addValue[_evalue] = calcDamageValue(_source, _valueDictionary);
                     break;
-                case 2:
-                    _addValue[_evalue] = (float)_skill.DefeatEnemyCount * _valueDictionary[eValueNumber.VALUE_2];
+                case (int)eAdditiveValueType.DEFEAT_NUMBER:
+                    _addValue[_evalue] = (double)_skill.DefeatEnemyCount * _valueDictionary[eValueNumber.VALUE_2];
                     break;
-                case 3:
+                case (int)eAdditiveValueType.SEAL:
                     break;
-                case 4:
-                    _addValue[_evalue] = (float)TargetList.Count * _valueDictionary[eValueNumber.VALUE_2];
+                case (int)eAdditiveValueType.TARGET:
+                    _addValue[_evalue] = (double)TargetList.Count * _valueDictionary[eValueNumber.VALUE_2];
                     break;
-                case 5:
-                    _addValue[_evalue] = (float)_skill.DamagedPartsList.Count * _valueDictionary[eValueNumber.VALUE_2];
+                case (int)eAdditiveValueType.DAMAGED_TARGET:
+                    _addValue[_evalue] = (double)_skill.DamagedPartsList.Count * _valueDictionary[eValueNumber.VALUE_2];
                     break;
-                case 6:
-                    _addValue[_evalue] = _skill.TotalDamage * _valueDictionary[eValueNumber.VALUE_2];
+                case (int)eAdditiveValueType.SKILL_DAMAGE:
+                    _addValue[_evalue] = (DoubleWithEx)_skill.TotalDamage * _valueDictionary[eValueNumber.VALUE_2];
                     break;
-                case 7:
+                case (int)eAdditiveValueType.TARGET_ATK:
                     //_addValue[_evalue] = BattleUtil.FloatToInt(_target.Owner.Atk) * _valueDictionary[eValueNumber.VALUE_2];
                     if (_target.Owner == _source && parameterParts != null)
                     {
@@ -176,10 +178,10 @@ namespace Elements
                     }
                     else
                     {
-                        _addValue[_evalue] = _target.Owner.AtkZero.Floor() * _valueDictionary[eValueNumber.VALUE_2];
+                        _addValue[_evalue] = (DoubleWithEx)_target.Owner.AtkZero * _valueDictionary[eValueNumber.VALUE_2];
                     }
                     break;
-                case 8:
+                case (int)eAdditiveValueType.TARGET_MAGIC_ATK:
                     //_addValue[_evalue] = BattleUtil.FloatToInt(_target.Owner.MagicStr) * _valueDictionary[eValueNumber.VALUE_2];
                     if (_target.Owner == _source && parameterParts != null)
                     {
@@ -187,46 +189,78 @@ namespace Elements
                     }
                     else
                     {
-                        _addValue[_evalue] = _target.Owner.MagicStrZero.Floor() * _valueDictionary[eValueNumber.VALUE_2];
+                        _addValue[_evalue] = (DoubleWithEx)_target.Owner.MagicStrZero * _valueDictionary[eValueNumber.VALUE_2];
                     }
                     break;
-                case 9:
+                case (int)eAdditiveValueType.TARGET_DEF:
                     //_addValue[_evalue] = (float)(int)_target.Owner.Def * _valueDictionary[eValueNumber.VALUE_2];
                     if (_target.Owner == _source && parameterParts != null)
                     {
-                        _addValue[_evalue] = parameterParts.GetDefZero() * _valueDictionary[eValueNumber.VALUE_2];
+                        _addValue[_evalue] = (DoubleWithEx)parameterParts.GetDefZero() * _valueDictionary[eValueNumber.VALUE_2];
                     }
                     else
                     {
-                        _addValue[_evalue] = _target.Owner.DefZero.Floor() * _valueDictionary[eValueNumber.VALUE_2];
+                        _addValue[_evalue] = (DoubleWithEx)_target.GetDefZero() * _valueDictionary[eValueNumber.VALUE_2];
                     }
                     break;
-                case 10:
+                case (int)eAdditiveValueType.TARGET_MAGIC_DEF:
                     //_addValue[_evalue] = (float)(int)_target.Owner.MagicDef * _valueDictionary[eValueNumber.VALUE_2];
                     if (_target.Owner == _source && parameterParts != null)
                     {
-                        _addValue[_evalue] = parameterParts.GetMagicDefZero() * _valueDictionary[eValueNumber.VALUE_2];
+                        _addValue[_evalue] = (DoubleWithEx)parameterParts.GetMagicDefZero() * _valueDictionary[eValueNumber.VALUE_2];
                     }
                     else
                     {
-                        _addValue[_evalue] = _target.Owner.MagicDefZero.Floor() * _valueDictionary[eValueNumber.VALUE_2];
+                        _addValue[_evalue] = (DoubleWithEx)_target.GetMagicDefZero() * _valueDictionary[eValueNumber.VALUE_2];
                     }
                     break;
-                case 11:
+                case (int)eAdditiveValueType.AHEAD_UNIT_NUM:
                     List<UnitCtrl> _targetList1 = !_source.IsOther ? battleManager.UnitList : battleManager.EnemyList;
-                    _addValue[_evalue] = (float)countUnitNumCompareX(_targetList1, parts, true) * _valueDictionary[eValueNumber.VALUE_2];
+                    _addValue[_evalue] = (double)countUnitNumCompareX(_targetList1, parts, true) * _valueDictionary[eValueNumber.VALUE_2];
                     break;
-                case 12:
+                case (int)eAdditiveValueType.BEHIND_UNIT_NUM:
                     List<UnitCtrl> _targetList2 = !_source.IsOther ? battleManager.UnitList : battleManager.EnemyList;
-                    _addValue[_evalue] = (float)countUnitNumCompareX(_targetList2, parts, false) * _valueDictionary[eValueNumber.VALUE_2];
+                    _addValue[_evalue] = (double)countUnitNumCompareX(_targetList2, parts, false) * _valueDictionary[eValueNumber.VALUE_2];
                     break;
-                case 13:
+                case (int)eAdditiveValueType.DAMAGE_RATE:
                     {
                         long num = _target.Owner.MaxHp;
-                        float value = (float)(num - (long)_target.Owner.Hp) / (float)num * _valueDictionary[eValueNumber.VALUE_2];
-                        _addValue[_evalue] = BattleUtil.FloatToPerMille(value);
+                        double value = (num - (long)_target.Owner.Hp) / (double)num * _valueDictionary[eValueNumber.VALUE_2];
+                        _addValue[_evalue] = BattleUtil.DoubleToPerMille(value);
                         return;
                     }
+                case (int)eAdditiveValueType.MAX_HP:
+                    _addValue[_evalue] = calcMaxHpValue(_source, _valueDictionary);
+                    return;
+                case (int)eAdditiveValueType.HP_SUM:
+                    DoubleWithEx sumHp = 0;
+                    foreach(BasePartsData target in TargetList)
+                    {
+                        if (target != null && target.Owner != null)
+                        {
+                            if (!target.Owner.AlreadyCounted)
+                            {
+                                target.Owner.AlreadyCounted = true;
+                                sumHp += _valueDictionary[eValueNumber.VALUE_2] * (DoubleWithEx)target.Owner.Hp;
+                            }
+                        }
+                    }
+                    foreach(BasePartsData target in TargetList)
+                    {
+                        if (target != null && target.Owner != null)
+                        {
+                            target.Owner.AlreadyCounted = false;
+                        }
+                    }
+                    _addValue[_evalue] = sumHp;
+                    break;
+                case (int)eAdditiveValueType.TP:
+                    _addValue[_evalue] = (DoubleWithEx)_target.Owner.Energy * _valueDictionary[eValueNumber.VALUE_2];
+                    break;
+                case (int)eAdditiveValueType.NEGATIVE_EFFECT_COUNT:
+                    _addValue[_evalue] = (double)_target.Owner.GetNegativeEffectCount() * _valueDictionary[eValueNumber.VALUE_2];
+                    break;
+
                 default:
                     if (_valueDictionary[eValueNumber.VALUE_1] > 200f)
                     {
@@ -235,7 +269,7 @@ namespace Elements
                         SealData value = null;
                         if (_target.Owner.SealDictionary.TryGetValue(eStateIconType, out value))
                         {
-                            _addValue[_evalue] = (float)value.GetCurrentCount() * _valueDictionary[eValueNumber.VALUE_2];
+                            _addValue[_evalue] = value.GetCurrentCount() * _valueDictionary[eValueNumber.VALUE_2];
                         }
                     }
                     else if (_valueDictionary[eValueNumber.VALUE_1] > 100f)
@@ -243,7 +277,7 @@ namespace Elements
                         StrikeBackDataSet value2 = null;
                         if (_target.Owner.StrikeBackDictionary.TryGetValue((EnchantStrikeBackAction.eStrikeBackEffectType)((int)_valueDictionary[eValueNumber.VALUE_1] - 100), out value2))
                         {
-                            _addValue[_evalue] = (float)value2.DataList.Count * _valueDictionary[eValueNumber.VALUE_2];
+                            _addValue[_evalue] = (double)value2.DataList.Count * _valueDictionary[eValueNumber.VALUE_2];
                         }
                     }
                     else if (_valueDictionary[eValueNumber.VALUE_1] >= 20f)
@@ -251,8 +285,11 @@ namespace Elements
                         int key = (int)_valueDictionary[eValueNumber.VALUE_1] % 10;
                         if (_source.SkillExecCountDictionary.TryGetValue(key, out var value3))
                         {
-                            _addValue[_evalue] = (float)value3 * _valueDictionary[eValueNumber.VALUE_2];
+                            _addValue[_evalue] = (double)value3 * _valueDictionary[eValueNumber.VALUE_2];
                         }
+                    } else
+                    {
+                        UnityEngine.Debug.Log($"Invalid eAdditiveValueType: {(int)_valueDictionary[eValueNumber.VALUE_1]}");
                     }
 
                     break;
@@ -260,17 +297,23 @@ namespace Elements
         }
 
 
-        protected virtual void setValue(Dictionary<eValueNumber, FloatWithEx> _value, ActionParameter _action)
+        protected virtual void setValue(ValueDictionary _value, ActionParameter _action)
         {
         }
 
-        protected virtual FloatWithEx calcDamageValue(
+        protected virtual DoubleWithEx calcDamageValue(
             UnitCtrl _source,
-            Dictionary<eValueNumber, FloatWithEx> _valueDictionary) => ((float)_source.MaxHp - _source.Hp) / (float)_source.MaxHp * _valueDictionary[eValueNumber.VALUE_2];
+            ValueDictionary _valueDictionary) => 0f;
 
-        protected virtual FloatWithEx calcHpValue(
+        protected virtual DoubleWithEx calcHpValue(
             UnitCtrl _source,
-            Dictionary<eValueNumber, FloatWithEx> _valueDictionary) => _source.Hp / (float)_source.MaxHp * _valueDictionary[eValueNumber.VALUE_2];
+            ValueDictionary _valueDictionary) => 0f;
+
+        protected virtual DoubleWithEx calcMaxHpValue(UnitCtrl _source, ValueDictionary _valueDictionary)
+        {
+            return 0f;
+        }
+
         protected int countUnitNumCompareX(
       List<UnitCtrl> _targetList,
       BasePartsData _source,
@@ -295,7 +338,7 @@ namespace Elements
 
         private bool comparePosition(BasePartsData _source, BasePartsData _target, bool _ahead)
         {
-            if (_source == _target || (long)_target.Owner.Hp == 0L || _target.Owner.IsStealth || _target.Owner.IsSummonOrPhantom && _target.Owner.IdleOnly)
+            if (_source == _target || (long)_target.Owner.Hp <= 0L || _target.Owner.IsStealth || _target.Owner.IsSummonOrPhantom && _target.Owner.IdleOnly)
                 return false;
             float x1 = _source.GetBottomTransformPosition().x;
             float x2 = _target.GetBottomTransformPosition().x;
@@ -319,6 +362,12 @@ namespace Elements
             TARGET_MAGIC_DEF = 10, // 0x0000000A
             AHEAD_UNIT_NUM = 11, // 0x0000000B
             BEHIND_UNIT_NUM = 12, // 0x0000000C
+            DAMAGE_RATE = 13,
+			MAX_HP = 14,
+			HP_SUM = 15,
+            TP = 16,
+            NEGATIVE_EFFECT_COUNT = 17,
+			SKILL_COUNT = 20,
             STRIKE_BACK_COUNT = 100, // 0x00000064
             SEAL_COUNT = 200, // 0x000000C8
             SEAL_COUNT_THREE_DIGIT = 2000

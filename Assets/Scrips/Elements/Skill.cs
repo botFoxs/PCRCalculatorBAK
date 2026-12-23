@@ -86,6 +86,8 @@ namespace Elements
             set;
         }
         [JsonIgnore]
+        public Dictionary<BasePartsData, BasePartsData> ProtectParts = new Dictionary<BasePartsData, BasePartsData>();
+        [JsonIgnore]
         public int SkillNum { get; set; }
         [JsonIgnore]
         public List<SkillEffectCtrl> EffectObjs => effectObjs;
@@ -118,17 +120,17 @@ namespace Elements
         [JsonIgnore]
         public bool LoopEffectAlreadyDone { get; set; }
         [JsonIgnore]
-        public List<BasePartsData> DamagedPartsList { get; set; }
+        public List<BasePartsData> DamagedPartsList { get; set; } = new List<BasePartsData>();
         [JsonIgnore]
         public List<BasePartsData> CriticalPartsList { get; set; }
         [JsonIgnore]
-        public FloatWithEx TotalDamage { get; set; }
+        public LongWithEx TotalDamage { get; set; }
         [JsonIgnore]
-        public float AweValue { get; set; }
+        public double AweValue { get; set; }
         [JsonIgnore]
         public bool IsLifeStealEnabled { get; set; } = true;
         [JsonIgnore]
-        public int AbsorberValue { get; set; }
+        public long AbsorberValue { get; set; }
         public int BonusId
         {
             get;
@@ -143,8 +145,9 @@ namespace Elements
 
         public void ReadySkill()
         {
-            TotalDamage = 0f;
+            TotalDamage = 0;
             DamagedPartsList.Clear();
+            ProtectParts.Clear();
             for (int index1 = 0; index1 < SkillEffects.Count; ++index1)
             {
                 NormalSkillEffect skillEffect = SkillEffects[index1];

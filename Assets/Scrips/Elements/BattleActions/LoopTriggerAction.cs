@@ -1,5 +1,8 @@
-﻿using System.Collections;
+﻿using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
+using Elements.Battle;
 
 namespace Elements
 {
@@ -10,6 +13,8 @@ namespace Elements
         private const int SUCCESS_MOTION = 2;
 
         private bool triggerSuccess { get; set; }
+
+        private bool disableCrowdControl { get; set; }
 
         private float duration { get; set; }
 
@@ -28,16 +33,29 @@ namespace Elements
             if (ActionDetail3 != 0)
                 actionParameter2 = _skill.ActionParameters.Find(e => e.ActionId == ActionDetail3);
             eTriggerType actionDetail = (eTriggerType)base.ActionDetail1;
-            if (actionDetail != eTriggerType.DAMAGED)
+            if (actionDetail == eTriggerType.DAMAGED)
             {
-                return;
+                _source.OnDamageForLoopTrigger = (_byAttack, _damage, _critical) =>
+                {
+                    if (!_byAttack)
+                        return;
+                    triggerSuccess = true;
+                };
             }
-            _source.OnDamageForLoopTrigger = (_byAttack, _damage, _critical) =>
-      {
-          if (!_byAttack)
-              return;
-          triggerSuccess = true;
-      };
+            else if (actionDetail == eTriggerType.CROWD_CONTROL)
+            {
+                _source.OnSetCrowndControlForLoopTriggerList.Add(() =>
+                {
+                    if (!disableCrowdControl)
+                    {
+                        if (triggerSuccess)
+                            return false;
+                        triggerSuccess = true;
+                        disableCrowdControl = true;
+                    }
+                    return true;
+                }); // TODO no found where clean
+            }
         }
 
         public override void ReadyAction(
@@ -61,12 +79,12 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+          ValueDictionary _valueDictionary)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
             triggerSuccess = false;
-            duration = _valueDictionary[eValueNumber.VALUE_4];
-            _sourceActionController.AppendCoroutine(updateStartMotion(_source, _sourceActionController, _skill), ePauseType.SYSTEM, _skill.BlackOutTime > 0.0 ? _source : null);
+            duration = (float)_valueDictionary[eValueNumber.VALUE_4];
+            _sourceActionController.AppendCoroutine(updateStartMotion(_source, _sourceActionController, _skill), ePauseType.SYSTEM, _source); // 10.8.0 fix
         }
 
         private IEnumerator updateStartMotion(
@@ -80,7 +98,7 @@ namespace Elements
                 {
                     _sourceActionController.CreateNormalPrefabWithTargetMotion(_skill, 1, false);
                     _source.PlayAnimeNoOverlap(_skill.AnimId, _skill.SkillNum, 1, _isLoop: true);
-                    _sourceActionController.AppendCoroutine(updateLoopMotion(_source, _sourceActionController, _skill), ePauseType.SYSTEM, _skill.BlackOutTime > 0.0 ? _source : null);
+                    _sourceActionController.AppendCoroutine(updateLoopMotion(_source, _sourceActionController, _skill), ePauseType.SYSTEM, _source); // 10.8.0 fix
                     break;
                 }
                 yield return null;
@@ -117,7 +135,7 @@ namespace Elements
                     _sourceActionController.AppendCoroutine(loopTriggerAction.updateEndMotion(_source, _sourceActionController, _skill), ePauseType.SYSTEM, _source);
                     break;
                 }
-                timer -= loopTriggerAction.battleManager.DeltaTime_60fps;
+                timer -= BattleManager.DeltaTime_60fps;
                 if (timer < 0.0)
                 {
                     _source.PlayAnimeNoOverlap(_skill.AnimId, _skill.SkillNum, 3);
@@ -142,6 +160,7 @@ namespace Elements
                 }
                 yield return null;
             }
+            disableCrowdControl = false;
         }
 
         private bool isActionCancel(
@@ -165,7 +184,7 @@ namespace Elements
         public override void SetLevel(float _level)
         {
             base.SetLevel(_level);
-            Value[eValueNumber.VALUE_1] = (float)(MasterData.action_value_1 + MasterData.action_value_2 * _level);
+            Value[eValueNumber.VALUE_1] = MasterData.action_value_1 + MasterData.action_value_2 * _level;
         }
 
         private enum eTriggerType
@@ -176,6 +195,7 @@ namespace Elements
             DEAD = 4,
             CRITICAL_DAMAGED = 5,
             CRITICAL_DAMAGED_WITH_SUMMON = 6,
+            CROWD_CONTROL = 14
         }
     }
 }

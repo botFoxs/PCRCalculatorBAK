@@ -4,6 +4,7 @@ using System;
 using UnityEngine.Networking;
 using System.Collections;
 using Newtonsoft.Json;
+
 namespace PCRCaculator.Update
 {
     public class UpdateManager : MonoBehaviour
@@ -86,6 +87,19 @@ namespace PCRCaculator.Update
             jpBossPanel.SetActive(!jpBossPanel.activeSelf);
         }
 
+    }
+
+    [Serializable]
+    public class BcrResponse
+    {
+        public Data data;
+    }
+
+    [Serializable]
+    public class Data
+    {
+        public string manifest_ver;
+        public string required_manifest_ver;
     }
 
     // 定义模型类

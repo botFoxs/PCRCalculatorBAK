@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using Elements.Battle;
+using PCRCaculator;
 
 namespace Elements
 {
@@ -21,25 +22,28 @@ namespace Elements
 		}
 
 		// Token: 0x06003D7C RID: 15740 RVA: 0x00101610 File Offset: 0x00101610
-		public override void OnEnter(BasePartsData _parts)
+		public override void OnEnter(BasePartsData _parts, UnitCtrl _source)
 		{
-			base.OnEnter(_parts);
+			base.OnEnter(_parts, _source);
 			UnitCtrl owner = _parts.Owner;
 			int num;
 			this.alreadyExecedTargetCount.TryGetValue(owner, out num);
 			num++;
 			this.alreadyExecedTargetCount[owner] = num;
-			if (num != 1)
-			{
-				return;
-			}
-			owner.AddOverwriteAbnormalState(this.ActionCounter, new OverwriteAbnormalStateData(_parts, base.PPOJKIDHGNJ, base.PMHDBOJMEAD, this.ActionParameter, this.AbnormalState, this.EffectValue));
-		}
+            if (num != 1)
+            {
+                return;
+            }
+            if (BattleManager.IsReleaseSkillHasteLogic)
+                owner.AddOverwriteAbnormalState(this.ActionCounter, new OverwriteAbnormalStateData(_parts, base.Source, base.Skill, this.ActionParameter, this.AbnormalState, this.EffectValue));
+            else
+                owner.AddOverwriteAbnormalStateOld(this.ActionCounter, new OverwriteAbnormalStateData(_parts, base.Source, base.Skill, this.ActionParameter, this.AbnormalState, this.EffectValue));
+        }
 
-		// Token: 0x06003D7D RID: 15741 RVA: 0x00101680 File Offset: 0x00101680
-		public override void OnExit(BasePartsData _parts)
+        // Token: 0x06003D7D RID: 15741 RVA: 0x00101680 File Offset: 0x00101680
+        public override void OnExit(BasePartsData _parts, UnitCtrl _source)
 		{
-			base.OnExit(_parts);
+			base.OnExit(_parts, _source);
 			UnitCtrl owner = _parts.Owner;
 			Dictionary<UnitCtrl, int> dictionary = this.alreadyExecedTargetCount;
 			UnitCtrl key = owner;
@@ -49,15 +53,26 @@ namespace Elements
 			{
 				return;
 			}
-			owner.RemoveOverwriteAbnormalState(this.ActionCounter);
-		}
+            if (BattleManager.IsReleaseSkillHasteLogic)
+                owner.RemoveOverwriteAbnormalState(this.ActionCounter);
+            else
+                owner.RemoveOverwriteAbnormalStateOld(this.ActionCounter);
+        }
 
-		// Token: 0x06003D7E RID: 15742 RVA: 0x001016D0 File Offset: 0x001016D0
-		public override void ResetTarget(UnitCtrl _unit, UnitCtrl.eAbnormalState _abnormalState)
+        // Token: 0x06003D7E RID: 15742 RVA: 0x001016D0 File Offset: 0x001016D0
+        public override void ResetTarget(UnitCtrl _unit, UnitCtrl.eAbnormalState _abnormalState, bool _strict)
 		{
-			base.ResetTarget(_unit, _abnormalState);
-			if (UnitCtrl.GetAbnormalState(this.AbnormalState) != _abnormalState)
+			base.ResetTarget(_unit, _abnormalState, _strict);
+			if (_strict)
 			{
+				if (UnitCtrl.GetAbnormalState(this.AbnormalState) != _abnormalState)
+				{
+					return;
+				}
+			}
+			else
+			{
+				if (UnitCtrl.GetAbnormalStateCategory(UnitCtrl.GetAbnormalState(this.AbnormalState)) != UnitCtrl.GetAbnormalStateCategory(_abnormalState))
 				return;
 			}
 			List<BasePartsData> list = new List<BasePartsData>();
@@ -73,14 +88,16 @@ namespace Elements
 				}
 			}
 			for (int j = 0; j < list.Count; j++)
-			{
-				BasePartsData basePartsData = list[j];
-				if (base.TargetList.Contains(basePartsData))
-				{
-					this.OnExit(basePartsData);
-				}
-			}
-		}
+            {
+                BasePartsData basePartsData = list[j];
+                if (base.TargetList.Contains(basePartsData))
+                {
+                    if (BattleManager.IsReleaseSkillHasteLogic)
+                        TargetList.Remove(basePartsData);
+                    this.OnExit(basePartsData, _unit);
+                }
+            }
+        }
 
 		// Token: 0x06003D7F RID: 15743 RVA: 0x0010176C File Offset: 0x0010176C
 		public ChangeSpeedOverwriteFieldData()

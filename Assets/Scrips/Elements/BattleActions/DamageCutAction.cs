@@ -17,7 +17,19 @@ namespace Elements
       {
         eDamageCutType.ALL,
         UnitCtrl.eAbnormalState.CUT_ALL_DAMAGE
-      }
+      },
+      {
+        eDamageCutType.ATK_REDUCTION,
+        UnitCtrl.eAbnormalState.REDUCTION_ATK_DAMAGE
+      },
+      {
+        eDamageCutType.MGC_REDUCTION,
+        UnitCtrl.eAbnormalState.REDUCTION_MGC_DAMAGE
+      },
+      {
+        eDamageCutType.ALL_REDUCTION,
+        UnitCtrl.eAbnormalState.REDUCTION_ALL_DAMAGE
+      },
     };
 
         public override void ExecActionOnStart(
@@ -33,19 +45,19 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary, System.Action<string> action)
+          ValueDictionary _valueDictionary, System.Action<string> action)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
             AppendIsAlreadyExeced(_target.Owner, _num);
-            _target.Owner.SetAbnormalState(_source, abnormalStateDic[(eDamageCutType)ActionDetail1], _valueDictionary[eValueNumber.VALUE_3], this, _skill, (int)_valueDictionary[eValueNumber.VALUE_1]);
+            _target.Owner.SetAbnormalState(_source, abnormalStateDic[(eDamageCutType)ActionDetail1], (float)_valueDictionary[eValueNumber.VALUE_3], this, _skill, (int)_valueDictionary[eValueNumber.VALUE_1]);
             action($"{ (int)_valueDictionary[eValueNumber.VALUE_1]}%{((eDamageCutType)ActionDetail1).ToString()}减伤");
         }
 
         public override void SetLevel(float _level)
         {
             base.SetLevel(_level);
-            Value[eValueNumber.VALUE_1] = (float)(MasterData.action_value_1 + MasterData.action_value_2 * _level);
-            Value[eValueNumber.VALUE_3] = (float)(MasterData.action_value_3 + MasterData.action_value_4 * _level);
+            Value[eValueNumber.VALUE_1] = MasterData.action_value_1 + MasterData.action_value_2 * _level;
+            Value[eValueNumber.VALUE_3] = MasterData.action_value_3 + MasterData.action_value_4 * _level;
             
         }
 
@@ -54,6 +66,9 @@ namespace Elements
             ATK = 1,
             MGC = 2,
             ALL = 3,
+            ATK_REDUCTION = 4,
+            MGC_REDUCTION = 5,
+            ALL_REDUCTION = 6,
         }
     }
 }

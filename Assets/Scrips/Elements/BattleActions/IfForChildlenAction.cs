@@ -39,7 +39,7 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictinary,
+          ValueDictionary _valueDictinary,
           System.Action<string> action)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictinary);
@@ -94,7 +94,7 @@ namespace Elements
                     break;
                 case eIfType.ALONE:
                     List<UnitCtrl> unitCtrlList = _source.IsOther ? battleManager.UnitList : battleManager.EnemyList;
-                    flag = !unitCtrlList.Exists(e => e.IsPartsBoss && !e.IsDead) && unitCtrlList.FindAll(e => (!e.IsDead && (long)e.Hp > 0L || e.HasUnDeadTime) && !e.IsStealth).Count == 1;
+                    flag = !unitCtrlList.Exists(e => e.IsPartsBoss && !e.IsDead) && unitCtrlList.FindAll(e => (!e.IsDead && (long)e.Hp > 0L || e.HasUnDeadTime) && !e.IsStealth && !e.JudgeIsEtherialization(_source)).Count == 1;
                     break;
                 case eIfType.BREAK:
                     if (_target.Owner.IsPartsBoss)
@@ -110,7 +110,7 @@ namespace Elements
                     }
                     break;
                 case eIfType.UNIT_ID:
-                    flag = TargetList.FindAll(e => IfForAllAction.JudgeCountableUnit(e.Owner)).Exists(e => e.Owner.UnitId == (double)_valueDictinary[eValueNumber.VALUE_3]);
+                    flag = TargetList.FindAll(e => IfForAllAction.JudgeCountableUnit(e.Owner, _source, TargetAssignment)).Exists(e => e.Owner.UnitId == (double)_valueDictinary[eValueNumber.VALUE_3]);
                     break;
                 case eIfType.CRITICAL:
                     flag = _skill.CriticalPartsList.Contains(_target);
@@ -136,7 +136,8 @@ namespace Elements
                 default:
                     if (ActionDetail1 < 100)
                     {
-                        flag = BattleManager.Random(0.0f, 100f, new RandomData(_source, _target.Owner, ActionId, 12, ActionDetail1)) < (double)ActionDetail1;
+                        var randomData = new RandomData(_source, _target.Owner, ActionId, 12, ActionDetail1);
+                        flag = BattleManager.Random(0.0f, 100f, ref randomData) < (double)ActionDetail1;
                         break;
                     }
                     else if ((base.ActionDetail1 > 600 && base.ActionDetail1 < 700) || base.ActionDetail1 > 6000)
@@ -145,6 +146,14 @@ namespace Elements
                         eStateIconType = (eStateIconType)((base.ActionDetail1 <= 6000) ? (base.ActionDetail1 - 600) : (base.ActionDetail1 - 6000));
                         flag = _target.Owner.SealDictionary.ContainsKey(eStateIconType) && ((_valueDictinary[eValueNumber.VALUE_3] != 0f) ? ((float)_target.Owner.SealDictionary[eStateIconType].GetCurrentCount() >= _valueDictinary[eValueNumber.VALUE_3]) : (_target.Owner.SealDictionary[eStateIconType].GetCurrentCount() > 0));
                         break;
+                    }
+                    else if (ActionDetail1 >= 4000)
+                    {
+                        int talent_id = ActionDetail1 - 4000;
+                        if (_target.Owner.TalentIds.Contains(talent_id))
+                        {
+                            flag = true;
+                        }
                     }
                     else if ((ActionDetail1 & ~1) == 2000)
                     {
@@ -176,13 +185,14 @@ namespace Elements
                         flag = _target.Owner.IsAbnormalState(abnormalState);
                         break;
                     }
-                    if (ActionDetail1 > 900)
+                    else if (ActionDetail1 > 900)
                     {
-                        flag = (long)_target.Owner.Hp / (double)(long)_target.Owner.MaxHp < ActionDetail1 % 100 / 100.0;
+                        flag = (long)_target.Owner.Hp / (double)_target.Owner.MaxHp < ActionDetail1 % 100 / 100.0;
 
-                        var now = _target.Owner.Hp / _target.Owner.MaxHp;
+                        var now = _target.Owner.Hp / (double)_target.Owner.MaxHp;
                         var bound = ActionDetail1 % 100 / 100.0;
 
+#if !NO_PROB_EVENT
                         if (flag)
                             GuildCalculator.Instance.dmglist.Add(new ProbEvent()
                             {
@@ -201,12 +211,12 @@ namespace Elements
                                 exp = hash => $"{now.ToExpression(hash)} < {bound}",
                                 description = $"({BattleHeaderController.CurrentFrameCount})对角色{_target.Owner.UnitNameEx}血量判定条件分歧失败（实际大于等于{bound}）"
                             });
-
+#endif
                         break;
                     }
-                    if (ActionDetail1 > 700)
+                    else if (ActionDetail1 > 700)
                     {
-                        flag = TargetList.FindAll(e => IfForAllAction.JudgeCountableUnit(e.Owner)).Count == ActionDetail1 - 700;
+                        flag = TargetList.FindAll(e => IfForAllAction.JudgeCountableUnit(e.Owner, _source, TargetAssignment)).Count == ActionDetail1 - 700;
                         break;
                     }
                     /*if (ActionDetail1 > 600)

@@ -15,7 +15,6 @@ using OfficeOpenXml;
 using PCRCaculator.Battle;
 using SFB;
 using UnityEngine;
-using UnityEngine.Networking.Types;
 using UnityEngine.UI;
 using XCharts.Runtime;
 using static UnityEngine.GraphicsBuffer;
@@ -36,6 +35,9 @@ namespace PCRCaculator.Guild
     }
     public class GuildCalculator : MonoBehaviour
     {
+#if ENABLE_THREADING
+        [ThreadStatic]
+#endif
         public static GuildCalculator Instance;
         // public const float deltaXforChat = 1 / 5400.0f;
         public Dictionary<int, List<UnitStateChangeData>> allUnitStateChangeDic;
@@ -72,19 +74,29 @@ namespace PCRCaculator.Guild
 
         private readonly Dictionary<int, UnitStateChangeData> allUnitLastStateDic = new Dictionary<int, UnitStateChangeData>();
         private readonly List<int> playerIds = new List<int>();
-        private int bossId;
-        private List<UnitCtrl> players;
-        private UnitCtrl boss;
+        private List<int> bossId = new List<int>();
+        private readonly Dictionary<int, string> trackedUnitNames = new Dictionary<int, string>();
+        public List<UnitCtrl> players;
+        private List<UnitCtrl> boss;
         private readonly Dictionary<int, GuildSkillGroupPrefab> skillGroupPrefabDic = new Dictionary<int, GuildSkillGroupPrefab>();
-        private long totalDamage;
-        private long totalDamageCriEX;
-        private FloatWithEx totalDamageExcept = 0;
+        public long totalDamage;
+        public long totalDamageCriEX;
+        public LongWithEx totalDamageExcept = 0;
         public bool isFinishCalc;
+        public eBattleResult BattleResult => BattleManager.Instance.battleResult;
+        public Text seedText;
+        public Text backTimeText;
+        public Image resultBg;
         private int backTime;
-
+        private string bossProbability;
+        private bool IsGuildBoss => boss[0].enemyId / 100000000 == 4;
+        public List<Sprite> resultSprite;
         public List<int> PlayerIds => playerIds;
-        public int BossId => bossId;
-        private void Awake()
+        public List<int> BossId => bossId;
+        private readonly HashSet<int> primaryBossUnitIds = new HashSet<int>();
+        public IReadOnlyCollection<int> PrimaryBossUnitIds => primaryBossUnitIds;
+        public Button KnifeDamageButton;
+        public void Awake()
         {
             Instance = this;
         }
@@ -94,6 +106,7 @@ namespace PCRCaculator.Guild
         }
         private void Update()
         {
+#if UNITY_5_3_OR_NEWER
             // 检测鼠标滚轮输入
             if (skillScrollRect.gameObject.activeInHierarchy && 
                 RectTransformUtility.RectangleContainsScreenPoint(
@@ -110,6 +123,7 @@ namespace PCRCaculator.Guild
                     }
                 }
             }
+#endif
         }
 
         private void ZoomScrollRect(float delta)
@@ -144,10 +158,10 @@ namespace PCRCaculator.Guild
 
         public long GetTotalDamageExpect()
         {
-            return (long)totalDamageExcept.Expect;
+            return totalDamageExcept.Expect;
         }
 
-        public void Initialize(List<UnitCtrl> players, UnitCtrl boss)
+        public void Initialize(List<UnitCtrl> players, List<UnitCtrl> boss)
         {
             foreach (GuildSkillGroupPrefab guildSkillGroupPrefab in skillGroupPrefabDic.Values)
             {
@@ -161,6 +175,11 @@ namespace PCRCaculator.Guild
             totalDamageExcept = 0;
             allUnitLastStateDic.Clear();
             playerIds.Clear();
+            bossId.Clear();
+            trackedUnitNames.Clear();
+            primaryBossUnitIds.Clear();
+            if (boss != null)
+                foreach (var unit in boss) primaryBossUnitIds.Add(unit.UnitId);
             allUnitStateChangeDic = new Dictionary<int, List<UnitStateChangeData>>();
             allUnitAbnormalStateDic = new Dictionary<int, List<UnitAbnormalStateChangeData>>();
             allUnitHPDic = new Dictionary<int, List<ValueChangeData>>();
@@ -191,15 +210,26 @@ namespace PCRCaculator.Guild
             {
                 guildPageUI.SetActive(false);
             }
-
+            if (ExcelHelper.ExcelHelper.KdExportEnabled)
+            {
+                KnifeDamageButton.SetActive(true);
+            }
+            else
+            {
+                KnifeDamageButton.SetActive(false);
+            }
             RefreshTotalDamage(false, 0, false, 0, 0);
             CurrentBossText.text = MainManager.Instance.GuildBattleData.SettingData.GetCurrentBossDes();
             currentSeedText.text = "随机数种子：" + MyGameCtrl.Instance.CurrentSeedForSave;
             int idx = 0;
-            bossId = boss.UnitId;
-            AddSkillGroupPrefab(boss.UnitId, boss, 0);
-            boss.NoSkipOnDamage += AppendGetDamage;
-            boss.NoSkipOnBaseValueChanged += AppendChangeBaseValue;
+            foreach (UnitCtrl unitCtrl in boss)
+            {
+                idx++;
+                AddSkillGroupPrefab(unitCtrl.UnitId, unitCtrl, idx);
+                unitCtrl.NoSkipOnDamage += AppendGetDamage;
+                bossId.Add(unitCtrl.UnitId);
+            }
+            boss[0].NoSkipOnBaseValueChanged += AppendChangeBaseValue;
             foreach (UnitCtrl unitCtrl in players)
             {
                 idx++;
@@ -207,11 +237,14 @@ namespace PCRCaculator.Guild
                 PlayerIds.Add(unitCtrl.UnitId);
             }
             playerUnitDamageDic.Add(0, new List<ValueChangeData> { new ValueChangeData(0, 0) });
-            foreach (var (part, def, mdef) in boss.IsPartsBoss ? boss.BossPartsListForBattle.Select(x => (x.Index, x.Def, x.MagicDef)) : 
-                         new[] {(0, boss.Def, boss.MagicDef)})
+            for (int bossIndex = 0; bossIndex < boss.Count; bossIndex++)
             {
-                AppendChangeBaseValue(bossId + part * 10, 1, def, 0, "初始化");
-                AppendChangeBaseValue(bossId + part * 10, 2, mdef, 0, "初始化");
+                foreach (var (part, def, mdef) in boss[bossIndex].IsPartsBoss ? boss[bossIndex].BossPartsListForBattle.Select(x => (x.Index, x.Def, x.MagicDef)) :
+                             new[] { (0, boss[bossIndex].Def, boss[bossIndex].MagicDef) })
+                {
+                    AppendChangeBaseValue(bossId[bossIndex] + part * 10, 1, def, 0, "初始化");
+                    AppendChangeBaseValue(bossId[bossIndex] + part * 10, 2, mdef, 0, "初始化");
+                }
             }
 
             lineChart.transform.SetParent(skillGroupParent);
@@ -221,22 +254,20 @@ namespace PCRCaculator.Guild
         }
         private void AddSkillGroupPrefab(int a, UnitCtrl b, int c, bool create = true)
         {
-            bool isPlayer = b.UnitId <= 200000;
+            bool isPlayer = !b.IsOther;
+            trackedUnitNames[a] = b.UnitName;
             if (create)
             {
                 allUnitStateChangeDic.Add(a, new List<UnitStateChangeData>());
                 allUnitAbnormalStateDic.Add(a, new List<UnitAbnormalStateChangeData>());
-                allUnitHPDic.Add(a, new List<ValueChangeData> { new ValueChangeData(0, b.Hp, (int)b.Hp, "初始化"){target = a} });
-                allUnitTPDic.Add(a, new List<ValueChangeData> { new ValueChangeData(0, 0){describe = "初始化", target = a} });
+                allUnitHPDic.Add(a, new List<ValueChangeData> { new ValueChangeData(0, b.Hp, b.Hp, "初始化"){target = a} });
+                allUnitTPDic.Add(a, new List<ValueChangeData> { new ValueChangeData(0, 0){describe = "初始化", source = a, target = a} });
                 allUnitLastStateDic.Add(a, new UnitStateChangeData(0, UnitCtrl.ActionState.GAME_START, UnitCtrl.ActionState.GAME_START));
                 allUnitSkillExecDic.Add(a, new List<UnitSkillExecData>());
             }
             b.NoSkipOnChangeState += AppendChangeState;
-            if (b.UnitId >= 300000 && b.UnitId <= 400000)
-            {
-                b.NoSkipOnDamage2 += RefreshTotalDamage;
-            }
-            else if (isPlayer)
+            // Repeated summons share a damage series without clearing earlier hits.
+            if (isPlayer && !playerUnitDamageDic.ContainsKey(b.UnitId))
             {
                 playerUnitDamageDic.Add(b.UnitId, new List<ValueChangeData> { new ValueChangeData(0, 0) });
             }
@@ -260,8 +291,8 @@ namespace PCRCaculator.Guild
         {
             try
             {
-                if (unitid >= 500000 && allUnitStateChangeDic.ContainsKey(unitid)) { return; }
-                if (allUnitLastStateDic[unitid].changStateTo != actionState)
+                if (unitid >= 700000 && allUnitStateChangeDic.ContainsKey(unitid)) { return; }
+                if (true || allUnitLastStateDic[unitid].changStateTo != actionState)
                 {
                     if (actionState == UnitCtrl.ActionState.IDLE)
                     {
@@ -297,6 +328,7 @@ namespace PCRCaculator.Guild
                         changStateTo = actionState,
                         currentFrameCount = frameCount,
                         realFrameCount = BattleManager.Instance.FrameCount,
+                        describe = describe,
                         operation = actionState == UnitCtrl.ActionState.SKILL_1 ? ctrl.GetCurrentOp() : null,
                         variant = variant
                     };
@@ -368,7 +400,7 @@ namespace PCRCaculator.Guild
                 allUnitAbnormalStateDic[unitid].Remove(changeData);
             }
         }
-        public void AppendChangeHP(int unitid, float currentHP, int hp, int damage, int frame, string describe, UnitCtrl source)
+        public void AppendChangeHP(int unitid, long currentHP, long hp, long damage, int frame, string describe, UnitCtrl source, int skillId, int actionId)
         {
             if (unitid >= 400000 && !allUnitHPDic.ContainsKey(unitid)) { return; }
             var sourceId = source?.UnitId ?? unitid;
@@ -378,6 +410,8 @@ namespace PCRCaculator.Guild
                 id = unit_state_id.ContainsKey(sourceId) ? unit_state_id[sourceId] : 0,
                 source= sourceId,
                 target = unitid,
+                skillId = skillId,
+                actionId = actionId,
             };
             allUnitHPDic[unitid].Add(valueData);
             if (!GuildManager.StaticsettingData.calcSpineAnimation && currentToggleId == 2)
@@ -386,12 +420,13 @@ namespace PCRCaculator.Guild
                 // skillGroupPrefabDic[unitid].RefreshHPChat(allUnitHPDic[unitid]);
             }
         }
-        public void AppendChangeTP(int unitid, float currentTP, int frame, string describe)
+        public void AppendChangeTP(int unitid, double currentTP, int frame, string describe, UnitCtrl source)
         {
             if (unitid >= 400000 && !allUnitTPDic.ContainsKey(unitid)) { return; }
 
             var t = new ValueChangeData(frame, currentTP, 0, describe)
             {
+                source = source?.UnitId ?? unitid,
                 target = unitid
             };
             allUnitTPDic[unitid].Add(t);
@@ -431,23 +466,23 @@ namespace PCRCaculator.Guild
                 }
             }
         }
-        public void AppendGetDamage(int unitid, int sourceUnitid, float damage, int currentFrame)
+        public void AppendGetDamage(int unitid, int sourceUnitid, long damage, int currentFrame)
         {
             if (!playerUnitDamageDic.ContainsKey(sourceUnitid))
             {
                 return;
             }
 
-            if (unitid == bossId)
+            if (bossId.Contains(unitid))
             {
                 playerUnitDamageDic[sourceUnitid].Add(new ValueChangeData(currentFrame, damage));
                 playerUnitDamageDic[0].Add(new ValueChangeData(currentFrame, damage));
             }
         }
-        public void AppendChangeBaseValue(int unitid, int valueType, float value, int currentFrame, string describe)
+        public void AppendChangeBaseValue(int unitid, int valueType, LongWithEx value, int currentFrame, string describe)
         {
             if (BattleManager.Instance.skipping) return;
-            if (unitid - unitid / 10 % 10 * 10 == bossId)
+            if (bossId.Contains(unitid - unitid / 10 % 10 * 10))
             {
                 if (value < 0)
                 {
@@ -538,9 +573,20 @@ namespace PCRCaculator.Guild
             }
         }
 
-        private static string GetTpDescription(ValueChangeData x)
+        private string GetTpDescription(ValueChangeData x)
         {
-            return $"{(int) (x.yValue * 1000) / 1000f:F3} {MainManager.Instance.GetUnitNickName(x.target)}\n" + $"来源：{MainManager.Instance.GetUnitNickName(x.source)}\n" + $"([{x.xValue}] {x.describe})";
+            var sourceName = x.source == x.target ? "自身" : GetTrackedUnitName(x.source);
+            return $"{(int) (x.yValue * 1000) / 1000f:F3} {GetTrackedUnitName(x.target)}\n" +
+                $"来源：{sourceName}\n([{x.xValue}] {x.describe})";
+        }
+
+        private string GetTrackedUnitName(int unitId)
+        {
+            if (trackedUnitNames.TryGetValue(unitId, out var name) && !string.IsNullOrEmpty(name))
+                return name;
+
+            var nickname = MainManager.Instance.GetUnitNickName(unitId);
+            return string.IsNullOrEmpty(nickname) || nickname == "???" ? $"单位{unitId}" : nickname;
         }
 
         private static string GetHpDescription(ValueChangeData x)
@@ -571,7 +617,7 @@ namespace PCRCaculator.Guild
                     for (var i = 0; i < lastHp.Count; ++i)
                     {
                         lastHp[i] ??= ValueChangeData.Default;
-                        lineChart.AddData(i, hpXPos, Mathf.Clamp01(lastHp[i].yValue / lastHp[i].hp) * PREFAB_SCALE - i + 100, GetHpDescription(lastHp[i]));
+                        lineChart.AddData(i, hpXPos, Mathf.Clamp01((float)(lastHp[i].yValue / lastHp[i].hp)) * PREFAB_SCALE - i + 100, GetHpDescription(lastHp[i]));
                     }
                 }
 
@@ -597,7 +643,7 @@ namespace PCRCaculator.Guild
                     for (var i = 0; i < lastTp.Count; ++i)
                     {
                         lastTp[i] ??= ValueChangeData.Default;
-                        lineChart.AddData(i, tpXPos, Mathf.Clamp01(lastTp[i].yValue / UnitDefine.MAX_ENERGY) * PREFAB_SCALE - i + 100, GetTpDescription(lastTp[i]));
+                        lineChart.AddData(i, tpXPos, Mathf.Clamp01((float)(lastTp[i].yValue / UnitDefine.MAX_ENERGY)) * PREFAB_SCALE - i + 100, GetTpDescription(lastTp[i]));
                     }
                 }
 
@@ -610,6 +656,7 @@ namespace PCRCaculator.Guild
 
         private void AddLine()
         {
+#if UNITY_5_3_OR_NEWER
             var serie = lineChart.AddSerie<Line>();
             serie.lineType = LineType.StepEnd;
             serie.lineStyle.width = .5f;
@@ -624,6 +671,7 @@ namespace PCRCaculator.Guild
             };
 
             serie.areaZero = 100 - serie.index;
+#endif
         }
 
         private const float PREFAB_SCALE = 35f / 38;
@@ -655,7 +703,7 @@ namespace PCRCaculator.Guild
                         ++nowx[i];
                     var t = data[i][nowx[i]];
                     last[i] = t;
-                    lineChart.AddData(i, x, Mathf.Clamp01(t.yValue / serieMaxValue[i]) * PREFAB_SCALE  - i + 100, descriptionFunc(t));
+                    lineChart.AddData(i, x, Mathf.Clamp01((float)(t.yValue / serieMaxValue[i])) * PREFAB_SCALE  - i + 100, descriptionFunc(t));
                 }
             }
 
@@ -690,10 +738,12 @@ namespace PCRCaculator.Guild
                 colorIdx = skillGroupColors.Count - 1;
             }
             */
+#if UNITY_5_3_OR_NEWER
             var color = lineChart.theme.GetColor(colorIdx);
             color = Color.Lerp(color, Color.white, .7f);
 
             guildSkill.Initialize(Name, color/*skillGroupColors[colorIdx]*/);
+#endif
             skillGroupPrefabDic.Add(unitid, guildSkill);
 
             skillGroupList.Add(unitid);
@@ -729,26 +779,34 @@ namespace PCRCaculator.Guild
 
             }
         }
-        
-        public void RefreshTotalDamage(bool byAttack, float value, bool critical, float criticalEXdamage, FloatWithEx exvalue)
+
+        public void ClearTotalDamage()
         {
-            totalDamage += (long)value;
+            totalDamage = 0;
+            totalDamageCriEX = 0;
+            totalDamageExcept = 0;
+        }
+
+        public void RefreshTotalDamage(bool byAttack, long value, bool critical, long criticalEXdamage, LongWithEx exvalue)
+        {
+            totalDamage += value;
             totalDamageExcept += exvalue;
             if (critical)
             {
-                totalDamageCriEX += (long)criticalEXdamage;
+                totalDamageCriEX += criticalEXdamage;
             }
         }
         public void AddSummonUnit(UnitCtrl unitCtrl)
         {
-            if (playerIds.Contains(unitCtrl.UnitId))
+            List<int> idList = unitCtrl.IsOther ? bossId : playerIds; 
+            if (idList.Contains(unitCtrl.UnitId))
             {
-                AddSkillGroupPrefab(unitCtrl.UnitId, unitCtrl, playerIds.Count, false);
+                AddSkillGroupPrefab(unitCtrl.UnitId, unitCtrl, idList.Count, false);
                 return;
             }
-            int idx = playerIds.Count + 1;
+            int idx = idList.Count + 1;
             AddSkillGroupPrefab(unitCtrl.UnitId, unitCtrl, idx);
-            PlayerIds.Add(unitCtrl.UnitId);
+            idList.Add(unitCtrl.UnitId);
         }
         public void OnBattleFinished(int result, int currentFrame)
         {
@@ -758,8 +816,8 @@ namespace PCRCaculator.Guild
               {
                 int unitid = unitCtrl.UnitId;
                 AppendChangeState(unitid, UnitCtrl.ActionState.GAME_START, 5400, "时间耗尽", unitCtrl);
-                AppendChangeHP(unitid, unitCtrl.Hp, (int)unitCtrl.MaxHp, (int)unitCtrl.Hp, 5400, "时间耗尽", unitCtrl);
-                AppendChangeTP(unitid, (float)unitCtrl.Energy, 5400, "时间耗尽");
+                AppendChangeHP(unitid, unitCtrl.Hp, unitCtrl.MaxHp, unitCtrl.Hp, 5400, "时间耗尽", unitCtrl, 0, 0);
+                AppendChangeTP(unitid, unitCtrl.Energy, 5400, "时间耗尽", unitCtrl);
                 if (allUnitAbnormalStateDic.TryGetValue(unitid, out var value))
                 {
                   foreach (UnitAbnormalStateChangeData changeData in allUnitAbnormalStateDic[unitid])
@@ -776,11 +834,6 @@ namespace PCRCaculator.Guild
               }
             };
 
-            if (!BattleManager.Instance.skipping)
-            {
-                action(MyGameCtrl.Instance.playerUnitCtrl);
-                action(MyGameCtrl.Instance.enemyUnitCtrl);
-            }
             /*
             foreach (var pair in skillGroupPrefabDic)
             {
@@ -788,11 +841,14 @@ namespace PCRCaculator.Guild
                 pair.Value.RefreshTPChat(allUnitTPDic[pair.Key]);
             }
             */
-            foreach (var (part, def, mdef) in boss.IsPartsBoss ? boss.BossPartsListForBattle.Select(x => (x.Index, x.Def, x.MagicDef)) :
-                         new[] { (0, boss.Def, boss.MagicDef) })
+            for (int bossIndex = 0; bossIndex < boss.Count; bossIndex++)
             {
-                AppendChangeBaseValue(bossId + part * 10, 1, def, 5400, "时间耗尽");
-                AppendChangeBaseValue(bossId + part * 10, 2, mdef, 5400, "时间耗尽");
+                foreach (var (part, def, mdef) in boss[bossIndex].IsPartsBoss ? boss[bossIndex].BossPartsListForBattle.Select(x => (x.Index, x.Def, x.MagicDef)) :
+                             new[] { (0, boss[bossIndex].Def, boss[bossIndex].MagicDef) })
+                {
+                    AppendChangeBaseValue(bossId[bossIndex] + part * 10, 1, def, 5400, "时间耗尽");
+                    AppendChangeBaseValue(bossId[bossIndex] + part * 10, 2, mdef, 5400, "时间耗尽");
+                }
             }
 
             skillScrollRect.horizontalNormalizedPosition = 1;
@@ -802,7 +858,7 @@ namespace PCRCaculator.Guild
             OnToggleSwitched(0);
             if (currentFrame < 5400)
             {
-                backTime = Mathf.CeilToInt((MyGameCtrl.Instance.tempData.SettingData.limitTime * 60 - currentFrame) / 60.0f) + 20;
+                backTime = CalculateBackTime();
                 RefreshTotalDamage(true, 0, false, 0, 0);
             }
             else
@@ -811,28 +867,55 @@ namespace PCRCaculator.Guild
             }
 
             var n = GuildManager.StaticsettingData.n1;
-            expectedDamage = (int)totalDamageExcept.Expected(n);
+            expectedDamage = totalDamageExcept.Expected(n);
             string damageStr =
-                $"{totalDamage}({(totalDamage - totalDamageCriEX)}+<color=#FFEC00>{totalDamageCriEX}</color>)\n<color=#56A0FF>{expectedDamage}({totalDamageExcept.Expect})±{(int)totalDamageExcept.Stddev}</color>";
+                $"{totalDamage}({(totalDamage - totalDamageCriEX)}+<color=#FF9900>{totalDamageCriEX}</color>)\n<color=#56A0FF>{expectedDamage}({totalDamageExcept.Expect})±{(long)totalDamageExcept.Stddev}</color>";
             if (MyGameCtrl.Instance.tempData.SettingData.limitTime != 90)
             {
-                detail = $" 尾刀{MyGameCtrl.Instance.tempData.SettingData.limitTime}s";
+                resultBg.SetActive(true);
+                resultBg.color = new Color(0x5E / 255f, 0xA5 / 255f, 0xC6 / 255f);
+                detail = $" 尾刀：{MyGameCtrl.Instance.tempData.SettingData.limitTime}s";
+                backTimeText.SetActive(true);
+                backTimeText.text = $"{detail}";
             }
             else if (backTime > 0)
             {
-                detail = $" 返{backTime}s-{boss.Hp.Probability(x => x <= 0f):P0}";
+                resultBg.SetActive(true);
+                string prefix = BattleResult == eBattleResult.WIN ? "胜利：" : "失败：";
+                resultBg.color = BattleResult == eBattleResult.WIN ? new Color(0x4F / 255f, 0x9F / 255f, 0x6C / 255f) : new Color(0xC6 / 255f, 0x4E / 255f, 0x51 / 255f);
+                prefix += IsGuildBoss ? (BattleResult == eBattleResult.WIN ? "返" : "剩") : "剩";
+                bossProbability = $"{boss.Aggregate(1f, (acc, b) => acc * b.Hp.Probability(x => x <= 0f)):P0}";
+                detail = $"{prefix}{backTime}s-{bossProbability}";
+                backTimeText.SetActive(true);
+                backTimeText.text = $"{detail}";
             }
             else
-            { 
+            {
+                resultBg.color = new Color(0x5E / 255f, 0xA5 / 255f, 0xC6 / 255f);
+                backTimeText.text = "超时";
                 detail = string.Empty;
             }
-            damageStr += detail;
-            damageStr += $" 随机数种子：{MyGameCtrl.Instance.CurrentSeedForSave}";
+            // damageStr += detail;
+            seedText.text = $"种子：{MyGameCtrl.Instance.CurrentSeedForSave}";
             totalDamageText.text = damageStr;
             basedmg.text = totalDamageCriEX.ToString();
+
+            //自动存档
+            if (!BattleManager.Instance.skipping)
+            {
+                action(MyGameCtrl.Instance.playerUnitCtrl);
+                action(MyGameCtrl.Instance.enemyUnitCtrl);
+#if UNITY_5_3_OR_NEWER && !UNITY_ANDROID
+                GuildTimelineData timelineData = CreateAutoSaveData();
+                string fileName = CurrentBossText.text + "-" + CreateExcelName() + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                FileInfo newFile = new("save/" + fileName + ".xlsx");
+                ExcelHelper.ExcelHelper.CreateAutoSaveExcel(timelineData, newFile);
+                Debug.Log("自动保存成功：" + newFile.FullName);
+#endif
+            }
         }
 
-        public int expectedDamage;
+        public long expectedDamage;
         public string detail;
         private void ResizePrefabs(bool change)
         {
@@ -886,23 +969,11 @@ namespace PCRCaculator.Guild
 
         private void CallExcelHelper()
         {
-            string fileName = CreateExcelName();
+            string fileName = CurrentBossText.text + "-" + CreateExcelName();
 
             try
             {
-
-                GuildTimelineData timelineData = new GuildTimelineData(MyGameCtrl.Instance.tempData.SettingData.GetCurrentPlayerGroup(), MyGameCtrl.Instance.CurrentSeedForSave, allUnitStateChangeDic,
-                    allUnitAbnormalStateDic, allUnitHPDic, allUnitTPDic, allUnitSkillExecDic, playerUnitDamageDic, bossDefChangeDic, bossMgcDefChangeDic, AllRandomDataList)
-                {
-                    UBExecTime = CreateUBExecTimeData(),
-                    exceptDamage = Mathf.RoundToInt(expectedDamage / 10000),
-                    backDamage = Mathf.RoundToInt((totalDamage - totalDamageCriEX) / 10000),
-                    charImages = BattleUIManager.Instance.GetCharactersImage(),
-                    //string fileName = CreateExcelName();
-                    timeLineName = CreateExcelName(),
-                    uBDetails = CreateUBDetailList(),
-                    detail = detail,
-                };
+                GuildTimelineData timelineData = CreateTimeLineData();
                 ExcelHelper.ExcelHelper.OutputGuildTimeLine(timelineData, fileName);
                 MainManager.Instance.WindowConfigMessage("成功！", null);
             }
@@ -916,6 +987,30 @@ namespace PCRCaculator.Guild
                 MainManager.Instance.WindowConfigMessage("发生错误：" + a.Message, null);
             }
 
+        }
+        public GuildTimelineData CreateTimeLineData()
+        {
+            return new GuildTimelineData(MyGameCtrl.Instance.tempData.SettingData.GetCurrentPlayerGroup(), MyGameCtrl.Instance.CurrentSeedForSave, allUnitStateChangeDic,
+                allUnitAbnormalStateDic, allUnitHPDic, allUnitTPDic, allUnitSkillExecDic, playerUnitDamageDic, bossDefChangeDic, bossMgcDefChangeDic, AllRandomDataList)
+            {
+                UBExecTime = CreateUBExecTimeData(),
+                exceptDamage = Mathf.RoundToInt(expectedDamage / 10000),
+                backDamage = Mathf.RoundToInt((totalDamage - totalDamageCriEX) / 10000),
+                totalDamage = totalDamage,
+                charImages = BattleUIManager.Instance.GetCharactersImage(),
+                // exequipImages = BattleUIManager.Instance.GetExequipImage(),
+                //string fileName = CreateExcelName();
+                timeLineName = CreateExcelName(),
+                uBDetails = CreateUBDetailList(),
+                detail = detail,
+            };
+        }
+        public GuildTimelineData CreateAutoSaveData()
+        {
+            return new GuildTimelineData(MyGameCtrl.Instance.tempData.SettingData.GetCurrentPlayerGroup(), MyGameCtrl.Instance.CurrentSeedForSave)
+            {
+                UBExecTime = CreateUBExecTimeData(),
+            };
         }
         public List<List<float>> CreateUBExecTimeData()
         {
@@ -938,21 +1033,8 @@ namespace PCRCaculator.Guild
                 UBTimes.Add(ubline);
             }
             return UBTimes;*/
-            return PlayerIds.Take(5).Append(bossId).SelectMany((id, i) => allUnitStateChangeDic[id]
-                    .Where(state => state.changStateTo == UnitCtrl.ActionState.SKILL_1)
-                    .Select(s => (state: s, pos: i)))
-                .GroupBy(s => s.state.currentFrameCount).SelectMany(g => g.OrderBy(t => t.state.id)
-                    .Select((t, i) => (t, normalized: t.state.currentFrameCount + i * 0.001f)))
-                .GroupBy(s => s.t.pos).Select(g =>
-                    (g.Key, list: g.OrderBy(t => t.normalized).Select(t => t.normalized).ToList()))
-                .Aggregate(new List<List<float>>
-                {
-                    new List<float>(), new List<float>(), new List<float>(), new List<float>(), new List<float>(), new List<float>()
-                }, (result, tuple) =>
-                {
-                    result[tuple.Key] = tuple.list;
-                    return result;
-                });
+            return BattleManager.Instance?.ubmanager?.GetRecordedUbTime() ??
+                Enumerable.Range(0, 6).Select(_ => new List<float>()).ToList();
         }
         public List<UBDetail> CreateUBDetailList()
         {
@@ -960,82 +1042,104 @@ namespace PCRCaculator.Guild
             //List<List<float>> UBTimes = CreateUBExecTimeData();
             for (int i = 0; i < 5; i++)
             {
-                if (i < PlayerIds.Count)
+                if (i >= players.Count)
                 {
-                    foreach (UnitStateChangeData tm in allUnitStateChangeDic[PlayerIds[i]])
+                    continue;
+                }
+
+                int playerId = PlayerIds[i];
+                int ubSkillId = players[i].UnionBurstSkillId;
+                UnitData unitData = players[i].unitData;
+                List<UnitStateChangeData> ubStates = allUnitStateChangeDic[playerId]
+                    .Where(state => state.changStateTo == UnitCtrl.ActionState.SKILL_1)
+                    .OrderBy(state => state.currentFrameCount)
+                    .ThenBy(state => state.id)
+                    .ToList();
+
+                for (int ubIndex = 0; ubIndex < ubStates.Count; ubIndex++)
+                {
+                    UnitStateChangeData tm = ubStates[ubIndex];
+                    int nextUbFrame = ubIndex + 1 < ubStates.Count ? ubStates[ubIndex + 1].currentFrameCount : int.MaxValue;
+                    UBDetail detail = new UBDetail
                     {
-                        if (tm.changStateTo != UnitCtrl.ActionState.SKILL_1)
+                        unitData = unitData,
+                        sorting = tm.realFrameCount,
+                        UBTime = tm.currentFrameCount,
+                        description = tm.operation ?? string.Empty
+                    };
+                    ValueChangeData firstHit = null;
+                    long totalDamage = 0;
+                    foreach (int bossId in BossId)
+                    {
+                        if (!allUnitHPDic.TryGetValue(bossId, out var hpList) || hpList == null)
                         {
                             continue;
                         }
 
-                        UnitData unitData = players[i].unitData;
-                        UBDetail detail = new UBDetail
+                        List<ValueChangeData> ubDamages = hpList
+                            .Where(a =>
+                                a != null &&
+                                a.source == unitData.unitId &&
+                                a.damage > 0 &&
+                                (
+                                    (a.skillId == ubSkillId && a.xValue >= tm.currentFrameCount && a.xValue < nextUbFrame) ||
+                                    (a.skillId == 0 && a.id == tm.id)
+                                ))
+                            .ToList();
+                        if (ubDamages.Count == 0)
                         {
-                            unitData = unitData,
-                            sorting = tm.realFrameCount,
-                            UBTime = tm.currentFrameCount,
-                            description = tm.operation ?? string.Empty
-                        };
-                        if (allUnitHPDic.ContainsKey(bossId) && allUnitHPDic[bossId] != null)
-                        {
-                            ValueChangeData changeData = allUnitHPDic[bossId].Find(
-                            a => /* Mathf.RoundToInt(a.xValue * 5400) == tm.currentFrameCount && */
-                                a.id == tm.id && a.source == unitData.unitId);
-                            // if (changeData == null)
-                            // {
-                            //     // 再次查找满足 a.source == unitData.unitId && a.xValue == tm.currentFrameCount 的元素
-                            //     changeData = allUnitHPDic[bossId].Find(
-                            //         a => a.source == unitData.unitId && a.xValue == tm.currentFrameCount);
-                            // }
-                            if (changeData != null)
-                            {
-                                detail.Damage = changeData.damage;
-                                detail.Critical = changeData.describe.Contains("暴击");
-                                int totalDamage = 0;
-                                foreach (var data in allUnitHPDic[bossId])
-                                {
-                                    if (data.id == changeData.id)
-                                    {
-                                      totalDamage += data.damage;
-                                      detail.totalDamage = totalDamage;
-                                    }
-                                }
-                            }
-                            else
-                            {
-                                detail.Damage = 0;
-                            }
+                            continue;
                         }
-                        uBDetails.Add(detail);
+
+                        if (firstHit == null)
+                        {
+                            firstHit = ubDamages[0];
+                        }
+                        totalDamage += ubDamages.Sum(a => a.damage);
                     }
+
+                    if (firstHit != null)
+                    {
+                        detail.Damage = firstHit.damage;
+                        detail.Critical = firstHit.describe?.Contains("暴击") == true;
+                        detail.totalDamage = totalDamage;
+                    }
+                    else
+                    {
+                        detail.Damage = 0;
+                    }
+                    uBDetails.Add(detail);
                 }
             }
-            foreach (UnitStateChangeData data in allUnitStateChangeDic[bossId])
+            for (int i = 0; i < BossId.Count; i++)
             {
-                if (data.changStateTo == UnitCtrl.ActionState.SKILL_1)
+                if (allUnitStateChangeDic.ContainsKey(BossId[i]))
                 {
-                    UBDetail detail = new UBDetail
+                    foreach (UnitStateChangeData data in allUnitStateChangeDic[BossId[i]])
                     {
-                        isBossUB = true,
-                        sorting = data.realFrameCount,
-                        UBTime = data.currentFrameCount
-                    };
-                    uBDetails.Add(detail);
+                        if (data.changStateTo == UnitCtrl.ActionState.SKILL_1)
+                        {
+                            UBDetail detail = new UBDetail
+                            {
+                                isBossUB = true,
+                                sorting = data.realFrameCount,
+                                UBTime = data.currentFrameCount,
+                                enemyData = boss[i].unitParameter.EnemyData,
+                            };
+                            uBDetails.Add(detail);
+                        }
+                    }
                 }
             }
             return uBDetails.OrderBy(d => d.sorting).ToList();
         }
         private string CreateExcelName()
         {
-            string fileName = CurrentBossText.text + "-";
-            for (int i = 0; i < 5; i++)
+            string fileName = "";
+            for (int i = 0; i < players.Count; i++)
             {
-                if (playerIds.Count > i)
-                {
-                    int player = playerIds[i];
-                    fileName += MainManager.Instance.GetUnitNickName(player);
-                }
+                int player = playerIds[i];
+                fileName += MainManager.Instance.GetUnitNickName(player);
             }
             fileName += "-" + Mathf.RoundToInt(expectedDamage / 10000) + "w";
             if (MyGameCtrl.Instance.tempData.SettingData.limitTime != 90)
@@ -1044,7 +1148,8 @@ namespace PCRCaculator.Guild
             }
             else if (backTime > 0)
             {
-                fileName += $"-返{backTime}s-{boss.Hp.Probability(x => x <= 0f):P0}";
+                string prefix = boss[0].enemyId / 100000000 == 4 ? (BattleResult == eBattleResult.WIN ? "-返" : "-剩") : "-剩";
+                fileName += $"{prefix}{backTime}s-{bossProbability}";
             }
             return fileName;
         }
@@ -1075,19 +1180,39 @@ namespace PCRCaculator.Guild
                     }
                 }
             }
-
-            var currentFrame = BattleHeaderController.CurrentFrameCount;
+            backTime = CalculateBackTime();
+            string prefix = IsGuildBoss ? (BattleResult == eBattleResult.WIN ? "返" : "剩") : "剩";
+            detail = $"{prefix}{backTime}s";
             return new OnceResultData
             {
                 id = id,
-                exceptDamage = (long)totalDamageExcept.Expect,
+                exceptDamage = totalDamageExcept.Expect,
                 criticalEX = totalDamageCriEX,
                 currentDamage = totalDamage,
                 randomSeed = MyGameCtrl.Instance.CurrentSeedForSave,
-                backTime = currentFrame < 5400 ? (Mathf.CeilToInt((MyGameCtrl.Instance.tempData.SettingData.limitTime * 60 - currentFrame) / 60.0f) + 20) : 0,
-                warnings = errorList
+                backTime = backTime,
+                backTimeText = detail,
+                warnings = errorList,
+                BattleResult = BattleResult,
             };
         }
+
+        private int CalculateBackTime()
+        {
+            if (BattleResult == eBattleResult.TIME_OVER)
+            {
+                return 0;
+            }
+
+            var remainingSeconds = Mathf.CeilToInt(Mathf.Max(0.0f, BattleManager.Instance.BattleLeftTime));
+            if (BattleResult == eBattleResult.WIN && IsGuildBoss)
+            {
+                remainingSeconds += 20;
+            }
+
+            return remainingSeconds;
+        }
+
         public static List<ValueChangeData> CreateLineChatData(List<ValueChangeData> data, float deltaXforChat = 1 / 5400.0f)
         {
             return data;/*
@@ -1114,7 +1239,7 @@ namespace PCRCaculator.Guild
         public static List<ValueChangeData> CreateTotalChatData(List<ValueChangeData> data)
         {
             List<ValueChangeData> data0 = new List<ValueChangeData>();
-            float add = 0;
+            double add = 0;
             foreach (ValueChangeData value in data)
             {
                 add += value.yValue;
@@ -1149,21 +1274,21 @@ namespace PCRCaculator.Guild
         public static List<ValueChangeData> NormalizeLineChatData(List<ValueChangeData> data, float Max)
         {
             return data;
-            List<ValueChangeData> data0 = new List<ValueChangeData>();
-            foreach (ValueChangeData value in data)
-            {
-                data0.Add(new ValueChangeData(value.xValue, Mathf.Max(0, value.yValue / Max)));
-            }
-            return data0;
+            // List<ValueChangeData> data0 = new List<ValueChangeData>();
+            // foreach (ValueChangeData value in data)
+            // {
+            //     data0.Add(new ValueChangeData(value.xValue, Mathf.Max(0, value.yValue / Max)));
+            // }
+            // return data0;
         }
 
 
 
         private readonly Dictionary<string, string> templateSettings = new Dictionary<string, string>();
         public readonly List<ProbEvent> dmglist = new List<ProbEvent>();
-        public readonly List<(int frame, FloatWithEx value)> bossValues = new List<(int frame, FloatWithEx value)>();
+        public readonly List<(int frame, LongWithEx value)> bossValues = new List<(int frame, LongWithEx value)>();
 
-        private static bool CanKill(long maxhp, params float[] dmgs)
+        private static bool CanKill(long maxhp, params double[] dmgs)
         {
             Array.Sort(dmgs);
             var remaining = maxhp - dmgs.Skip(1).Sum();
@@ -1172,9 +1297,14 @@ namespace PCRCaculator.Guild
 
         public void SaveDieProb()
         {
+            if (boss.Count > 1)
+            {
+                MainManager.Instance.WindowMessage("多个boss不支持计算！");
+                return;
+            }
             try
             {
-                var fileName = CreateExcelName();
+                var fileName = CurrentBossText.text + "-" + CreateExcelName();
 #if PLATFORM_ANDROID
 #else
                 var ststrr = StandaloneFileBrowser.SaveFilePanel(
@@ -1185,7 +1315,7 @@ namespace PCRCaculator.Guild
                     fileName = fileName.Replace("\\", "/");
                 }
                 else return;
-                
+
 #endif
                 const string dmginfo = "标伤到达率";
                 const string dmginfo2 = "标伤到达率(未乱轴)";
@@ -1201,7 +1331,7 @@ namespace PCRCaculator.Guild
                 var dname2 = new Dictionary<string, int>();
                 var dskill = new Dictionary<string, Dictionary<string, int>>();
                 var seedset = new Dictionary<string, int>();
-                var dmg = new List<float>();
+                var dmg = new List<long>();
                 var probs = new Dictionary<string, ProbEvent>();
                 foreach (var name in dmglist.Select(n => n.unit).Distinct())
                 {
@@ -1212,7 +1342,7 @@ namespace PCRCaculator.Guild
                 dname.Add(dmginfo2, 0);
                 dname.Add(totaldie, 0);
                 dname.Add(totaldie2, 0);
-                
+
                 foreach (var skill in dmglist.Select(n => (n.unit, n.description)).Distinct())
                 {
                     if (!dskill.ContainsKey(skill.unit)) dskill.Add(skill.unit, new Dictionary<string, int>());
@@ -1237,7 +1367,8 @@ namespace PCRCaculator.Guild
                 for (int i = 0; i < GuildManager.StaticsettingData.n2; ++i)
                 {
                     var seed = rnd.Next();
-                    FloatWithEx.SetState(seed);
+                    DoubleWithEx.SetState(seed);
+                    LongWithEx.SetState(seed);
                     var flag = false;
                     var hash = rnd.Next();
                     dmg.Add(totalDamageExcept.Emulate(hash));
@@ -1283,7 +1414,7 @@ namespace PCRCaculator.Guild
                     sskill.Clear();
                 }
 
-                var maxhp = boss.MaxHp;
+                var maxhp = boss[0].MaxHp;
                 dname.Add(mb1, 0); dname.Add(mb2, 0); dname.Add(d2, 0); dname.Add(d1, 0);
                 for (int i = 0; i < GuildManager.StaticsettingData.n2; ++i)
                 {
@@ -1327,7 +1458,7 @@ namespace PCRCaculator.Guild
                             {
                                 exp = prob.exp(rnd.Next());
                             }
-                            sw.WriteLine("\t{0}-{1:P1}(seed={2})\n{3}", pair.Key, (float) pair.Value / GuildManager.StaticsettingData.n2, seedset[pair.Key], exp);
+                            sw.WriteLine("\t{0}-{1:P1}(seed={2})\n{3}", pair.Key, (float)pair.Value / GuildManager.StaticsettingData.n2, seedset[pair.Key], exp);
                         }
                     }
 
@@ -1337,8 +1468,10 @@ namespace PCRCaculator.Guild
 
                         if (BattleManager.Instance.scriptMgr != null)
                         {
+#if !DONT_USE_EX
                             foreach (var data in BattleManager.Instance.scriptMgr.additionalData)
                                 sw.WriteLine($"{data.comment}: {data.data?.ToExpression(rnd.Next())}");
+#endif
                         }
                     }
                 }
@@ -1409,20 +1542,9 @@ namespace PCRCaculator.Guild
             }
             ExcelPackage src = new ExcelPackage(new FileInfo(file));
 
-            GuildTimelineData timelineData = new GuildTimelineData(MyGameCtrl.Instance.tempData.SettingData.GetCurrentPlayerGroup(), MyGameCtrl.Instance.CurrentSeedForSave, allUnitStateChangeDic,
-                allUnitAbnormalStateDic, allUnitHPDic, allUnitTPDic, allUnitSkillExecDic, playerUnitDamageDic, bossDefChangeDic, bossMgcDefChangeDic, AllRandomDataList)
-            {
-                UBExecTime = CreateUBExecTimeData(),
-                exceptDamage = Mathf.RoundToInt(expectedDamage / 10000),
-                backDamage = Mathf.RoundToInt((totalDamage - totalDamageCriEX) / 10000),
-                charImages = BattleUIManager.Instance.GetCharactersImage(),
-                //string fileName = CreateExcelName();
-                timeLineName = CreateExcelName(),
-                uBDetails = CreateUBDetailList(),
-                detail = detail,
-            };
+            GuildTimelineData timelineData = CreateTimeLineData();
 
-            string fileName = CreateExcelName();
+            string fileName = CurrentBossText.text + "-" + CreateExcelName();
 
 
             var ststrr = StandaloneFileBrowser.SaveFilePanel(
@@ -1603,18 +1725,18 @@ namespace PCRCaculator.Guild
         public int startFrameCount;
         public int endFrameCount;
         public UnitCtrl.eAbnormalState CurrentAbnormalState;
-        public FloatWithEx MainValue;
+        public DoubleWithEx MainValue;
         public float Time;
         public float Duration;
         public int ActionId;
-        public float SubValue;
+        public double SubValue;
 
-        public float EnergyReduceRate;
+        public double EnergyReduceRate;
         public bool IsEnergyReduceMode;
 
         public bool IsDamageRelease;
         public bool IsReleasedByDamage;
-        public int AbsorberValue;
+        public long AbsorberValue;
 
         public string SkillName;
         public string SourceName;
@@ -1634,7 +1756,7 @@ namespace PCRCaculator.Guild
         public void ShowDetail()
         {
             float total = (endFrameCount - startFrameCount) / 60.0f;
-            string detail = "开始时间：" + startFrameCount + "\n结束时间：" + endFrameCount + "\n持续时间：" + total + "\n效果：" + GetDescription();
+            string detail = "来源："+ SourceName + "\n开始时间：" + startFrameCount + "\n结束时间：" + endFrameCount + "\n持续时间：" + total + "\n效果：" + GetDescription();
             MainManager.Instance.WindowConfigMessage(detail, null);
         }
     }
@@ -1648,23 +1770,25 @@ namespace PCRCaculator.Guild
     public class ValueChangeData : IValue
     {
         public int xValue { get; set; }
-        public float yValue { get; set; }
+        public double yValue { get; set; }
         float IValue.xValue => xValue / XScale;
-        float IValue.yValue => yValue / YScale;
+        float IValue.yValue => (float)(yValue / YScale);
 
-        public int hp;
-        public int damage;
-        public int expectedDamage;
+        public long hp;
+        public long damage;
+        public long expectedDamage;
         public string describe;
         public int id;
         public int source;
         public int target;
+        public int skillId;
+        public int actionId;
         public int realFrameCount;
         private const float XScale = 5400f;
-        private float YScale => (hp == 0) ? UnitDefine.MAX_ENERGY : hp;
-        
+        private double YScale => (hp == 0) ? UnitDefine.MAX_ENERGY : hp;
+
         public ValueChangeData() { }
-        public ValueChangeData(int x, float y)
+        public ValueChangeData(int x, double y)
         {
             xValue = x;
             yValue = y;
@@ -1672,7 +1796,7 @@ namespace PCRCaculator.Guild
         }
 
         public static readonly ValueChangeData Default = new ValueChangeData(-1, 0, 1, string.Empty);
-        public ValueChangeData(int x, float y, int hp, string describe)
+        public ValueChangeData(int x, double y, long hp, string describe)
         {
             xValue = x;
             yValue = y;
@@ -1698,7 +1822,7 @@ namespace PCRCaculator.Guild
         public int startTime;
         public int endTime;
         [JsonIgnore]
-        public FloatWithEx energy;
+        public DoubleWithEx energy;
         public List<UnitActionExecData> actionExecDatas = new List<UnitActionExecData>();
 
         public string GetDescribeA()
@@ -1780,10 +1904,12 @@ namespace PCRCaculator.Guild
         public List<List<float>> UBExecTime = new List<List<float>>();
         [JsonIgnore]
         public List<RandomData> AllRandomList = new List<RandomData>();
+        public long totalDamage;
         public int exceptDamage;
         public int backDamage;
         [JsonIgnore]
         public List<byte[]> charImages;
+        public List<byte[]> exequipImages;
         public string timeLineName;
         public string detail;
         [JsonIgnore]
@@ -1807,25 +1933,32 @@ namespace PCRCaculator.Guild
             this.bossMgcDefChangeDic = bossMgcDefChangeDic;
             AllRandomList = allRandomList;
         }
+        public GuildTimelineData(GuildPlayerGroupData playerGroupData, int seed)
+        {
+            currentRandomSeed = seed;
+            this.playerGroupData = playerGroupData;
+        }
     }
     public class UBDetail
     {
         [JsonIgnore] public float sorting;
         public bool isBossUB;
         public UnitData unitData;
+        public EnemyData enemyData;
         public int UBTime;
-        public int Damage;
+        public long Damage;
         public bool Critical;
         public string description;
-        public int totalDamage;
+        public long totalDamage;
     }
-    public class RandomData
+    public struct RandomData
     {
         public int id;//第几次调用
         public int frame;
         public int ownerID;
         public int targetID;
         public int actionID;
+        //21-嘲讽
         //20-恐惧判定
         //19-次数黑暗判定
         //18-清BUFF判定??
@@ -1850,15 +1983,18 @@ namespace PCRCaculator.Guild
         public int type;
         public int currentSeed;
         public int randomResult;
-        public float targetResult;
-        public float criticalDamageRate;
-        public RandomData() { }
-        public RandomData(UnitCtrl source, UnitCtrl target, int actionid, int type, float targetResult, float criDamage = 0)
+        public double targetResult;
+        public double criticalDamageRate;
+        public RandomData(UnitCtrl source, UnitCtrl target, int actionid, int type, double targetResult, double criDamage = 0)
         {
+            id = 0;
+            frame = 0;
             ownerID = source == null ? 0 : source.UnitId;
             targetID = target == null ? 0 : target.UnitId;
             actionID = actionid;
             this.type = type;
+            currentSeed = 0;
+            randomResult = 0;
             this.targetResult = targetResult;
             criticalDamageRate = criDamage;
         }
@@ -1880,7 +2016,7 @@ namespace PCRCaculator.Guild
                 case 10:
                     return sourceName + "的技能随机选择判定，目标" + randomResult;
                 case 15:
-                    return sourceName + "对" + targetName + "的DOT判定" + (randomResult < targetResult * 1000 ? "MISS" : "命中");
+                    return sourceName + "对" + targetName + "的DOT判定" + (randomResult < targetResult * 1000 ? "命中" : "MISS");
                 default:
                     return sourceName + "对" + targetName + "的其他判定";
             }

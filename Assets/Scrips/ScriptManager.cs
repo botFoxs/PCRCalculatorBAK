@@ -17,8 +17,10 @@ namespace Assets.Scrips
         public class AdditionalData
         {
             public string comment;
-            public FloatWithEx data;
-            public Func<FloatWithEx> getter;
+#if !DONT_USE_EX
+            public IWithEx data;
+            public Func<IWithEx> getter;
+#endif
             public Func<bool> condition;
         }
         
@@ -63,14 +65,16 @@ namespace Assets.Scrips
                     {
                         comment = comment,
                         condition = () => BattleHeaderController.CurrentFrameCount == frame,
+#if !DONT_USE_EX
                         getter = prop switch
                         {
                             "tp" => () => mgr.UnitList.Concat(mgr.EnemyList)
                                 .Single(u => u.UnitId == unit).energy,
                             "hp" => () => mgr.UnitList.Concat(mgr.EnemyList)
                                 .Single(u => u.UnitId == unit).Hp,
-                            _ => () => 0
+                            _ => () => new DoubleWithEx(0)
                         }
+#endif
                     });
                 }
             }
@@ -87,7 +91,12 @@ namespace Assets.Scrips
             var pdict = GuildManager.Instance.SettingData.GetCurrentPlayerData().playrCharacters.ToDictionary(
                 unit => unit.unitId,
                 unit => unit);
-            pdict.Add(mgr.BossUnit.enemyId, null);
+            foreach (var enemy in mgr.EnemyList)
+            {
+                pdict.Add(enemy.enemyId, null);
+            }
+            if (mgr.BossUnit != null && mgr.BossUnit.enemyId != 0 && !pdict.ContainsKey(mgr.BossUnit.enemyId))
+                pdict.Add(mgr.BossUnit.enemyId, null);
 
             foreach (var file in Directory.EnumerateFiles(".").Where(f => f.EndsWith(".asm")))
             {
@@ -899,8 +908,10 @@ namespace Assets.Scrips
             variables["cur_lframe"] = BattleHeaderController.CurrentFrameCount;
             var n = pc.Count;
             var removing = new List<int>();
+#if !DONT_USE_EX
             foreach (var data in additionalData.Where(data => data.condition()))
                 data.data = data.getter();
+#endif
             for (var i = 0; i < n; ++i)
             {
                 try

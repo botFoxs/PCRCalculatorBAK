@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Generic;
+using ActionParameterSerializer.Actions;
 using Elements.Battle;
 using PCRCaculator.Guild;
+using PCRCaculator.SQL;
 
 namespace Elements
 {
@@ -11,7 +13,16 @@ namespace Elements
         public const int IF_DIGIT = 100;
         public const int IF_DIGIT_COUNT = 10;
 
-        public static bool JudgeCountableUnit(UnitCtrl _unit) => (long)_unit.Hp != 0L && !_unit.IsStealth;
+        // public static bool JudgeCountableUnit(UnitCtrl _unit) => (long)_unit.Hp != 0L && !_unit.IsStealth;
+        public static bool JudgeCountableUnit(UnitCtrl _unit, UnitCtrl _source, eTargetAssignment _targetAssignment) 
+        {
+            bool flag = false;
+            if (_targetAssignment == eTargetAssignment.OTHER_SIDE)
+            {
+                flag = _unit.GetIsProtected();
+            }
+            return _unit.Hp > 0 && !_unit.IsStealth && !flag && !_unit.JudgeIsEtherialization(_source);
+        }
 
         public override void ExecActionOnStart(
           Skill _skill,
@@ -84,13 +95,15 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictinary)
+          ValueDictionary _valueDictinary)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictinary);
             bool flag = false;
             if (ActionDetail1 == 1000)
                 return;
-            FloatWithEx prob = null;
+
+            DoubleWithEx? prob = null;
+
             switch ((eIfType)ActionDetail1)
             {
                 case eIfType.STOP:
@@ -138,7 +151,7 @@ namespace Elements
                     break;
                 case eIfType.ALONE:
                     List<UnitCtrl> unitCtrlList = _source.IsOther ? battleManager.UnitList : battleManager.EnemyList;
-                    flag = !unitCtrlList.Exists(e => e.IsPartsBoss && !e.IsDead) && unitCtrlList.FindAll(e => (!e.IsDead && (long)e.Hp > 0L || e.HasUnDeadTime) && !e.IsStealth).Count == 1;
+                    flag = !unitCtrlList.Exists(e => e.IsPartsBoss && !e.IsDead) && unitCtrlList.FindAll(e => (!e.IsDead && (long)e.Hp > 0L || e.HasUnDeadTime) && !e.IsStealth && !e.JudgeIsEtherialization(_source)).Count == 1;
                     break;
                 case eIfType.BREAK:
                     if (_target.Owner.IsPartsBoss)
@@ -154,7 +167,7 @@ namespace Elements
                     }
                     break;
                 case eIfType.UNIT_ID:
-                    flag = TargetList.FindAll(e => JudgeCountableUnit(e.Owner)).Exists(e => e.Owner.SoundUnitId == (double)_valueDictinary[eValueNumber.VALUE_3]);
+                    flag = TargetList.FindAll(e => JudgeCountableUnit(e.Owner, _source, TargetAssignment)).Exists(e => e.Owner.SoundUnitId == (double)_valueDictinary[eValueNumber.VALUE_3]);
                     break;
                 case eIfType.SEAL_COUNT:
                     {
@@ -168,7 +181,7 @@ namespace Elements
                                 hashSet.Add(owner);
                             }
                         }
-                        flag = hashSet.Count >= BattleUtil.FloatToInt(base.Value[eValueNumber.VALUE_4]);
+                        flag = hashSet.Count >= BattleUtil.DoubleToLong(base.Value[eValueNumber.VALUE_4]);
                         break;
                     }
                 case eIfType.CRITICAL:
@@ -192,10 +205,14 @@ namespace Elements
                 case eIfType.BARRIER:
                     flag = _target.Owner.IsBarrierState();
                     break;
+                case eIfType.TARGET_HP:
+                    flag = _target.Owner.Hp == _target.Owner.MaxHp;
+                    break;
                 default:
                     if (ActionDetail1 < 100)
                     {
-                        flag = BattleManager.Random(0.0f, 100f, new RandomData(_source, _target.Owner, ActionId, 12, ActionDetail1)) < (double)ActionDetail1;
+                        var randomData = new RandomData(_source, _target.Owner, ActionId, 12, ActionDetail1);
+                        flag = BattleManager.Random(0.0f, 100f, ref randomData) < (double)ActionDetail1;
                         break;
                     }
                     else if ((base.ActionDetail1 > 600 && base.ActionDetail1 < 700) || base.ActionDetail1 > 6000)
@@ -205,11 +222,19 @@ namespace Elements
                         flag = _target.Owner.SealDictionary.ContainsKey(eStateIconType) && ((_valueDictinary[eValueNumber.VALUE_3] != 0f) ? ((float)_target.Owner.SealDictionary[eStateIconType].GetCurrentCount() >= _valueDictinary[eValueNumber.VALUE_3]) : (_target.Owner.SealDictionary[eStateIconType].GetCurrentCount() > 0));
                         break;
                     }
+                    else if (ActionDetail1 >= 4000)
+                    {
+                        int talent_id = ActionDetail1 - 4000;
+                        if (_target.Owner.TalentIds.Contains(talent_id))
+                        {
+                            flag = true;
+                        }
+                    }
                     else if ((ActionDetail1 & ~1) == 2000)
                     {
                         var filterUnit = new HashSet<UnitCtrl>();
                         int filterType = (ActionDetail1 == 2000 ? 1 : 2);
-                        for (int index = 0; index < TargetList.Count; ++index)
+                        for (int index = 0; index < TargetList.Count && index < TargetNum; ++index)
                         {
                             if (TargetList[index].Owner.AtkType == filterType)
                                 filterUnit.Add(TargetList[index].Owner);
@@ -238,11 +263,11 @@ namespace Elements
                     }
                     else if (ActionDetail1 > 900)
                     {
-                        flag = (long)_target.Owner.Hp / (double)(long)_target.Owner.MaxHp < ActionDetail1 % 100 / 100.0;
-                        var now = _target.Owner.Hp / _target.Owner.MaxHp;
+                        var now = (DoubleWithEx)_target.Owner.Hp / _target.Owner.MaxHp;
                         var bound = ActionDetail1 % 100 / 100.0;
+                        flag = now < bound;
+#if !NO_PROB_EVENT
                         prob = now.Select(x => x < bound ? 1 : 0, $"lt,{bound}");
-
                         if (flag)
                             GuildCalculator.Instance.dmglist.Add(new ProbEvent()
                             {
@@ -261,12 +286,12 @@ namespace Elements
                                 exp = hash => $"{now.ToExpression(hash)} < {bound}",
                                 description = $"({BattleHeaderController.CurrentFrameCount})对角色{_target.Owner.UnitNameEx}血量判定条件分歧失败（实际大于等于{bound}）"
                             });
-
+#endif
                         break;
                     }
                     else if (ActionDetail1 > 700)
                     {
-                        flag = TargetList.FindAll(e => JudgeCountableUnit(e.Owner)).Count == ActionDetail1 - 700;
+                        flag = TargetList.FindAll(e => JudgeCountableUnit(e.Owner, _source, TargetAssignment)).Count == ActionDetail1 - 700;
                         break;
                     }
                     /*if (ActionDetail1 > 600)
@@ -290,6 +315,18 @@ namespace Elements
                     positiveAction.ActionType == negativeAction.ActionType &&
                     positiveAction.ActionChildrenIndexes.Count == 0 && negativeAction.ActionChildrenIndexes.Count == 0)
                 {
+#if DONT_USE_EX
+                    if (positiveAction != null)
+                    {
+                        positiveAction.oppositeAction = negativeAction;
+                        positiveAction.oppositeActionProb = 1 - prob.Value; // assert (float)prob == 1
+                    }
+                    if (negativeAction != null)
+                    {
+                        negativeAction.oppositeAction = positiveAction;
+                        negativeAction.oppositeActionProb = prob.Value; // assert (float)prob == 0
+                    }
+#else
                     if (positiveAction != null)
                     {
                         positiveAction.oppositeAction = negativeAction;
@@ -300,10 +337,11 @@ namespace Elements
                         negativeAction.oppositeAction = positiveAction;
                         negativeAction.oppositeActionProb = prob; // assert (float)prob == 0
                     }
-                    
+#endif
+
                     // for now, whether we cancel the positive action or the negative action should've have
                     // the same effect, so we can execute the non-null action to ensure our calculation is correct.
-                    
+
                     // when the only action is cancelled
                     if ((flag ? ActionDetail2 : ActionDetail3) == 0)
                         // revert the branch

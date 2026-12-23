@@ -71,6 +71,10 @@ namespace Elements
             {
                 eChangeSpeedType.STUN2,
                 UnitCtrl.eAbnormalState.STUN2
+            },
+            {
+                eChangeSpeedType.CHAINED_ACN,
+                UnitCtrl.eAbnormalState.CHAINED_ACN
             }
         };
 
@@ -80,6 +84,20 @@ namespace Elements
           UnitCtrl _source,
           UnitActionController _sourceActionController) => base.ExecActionOnStart(_skill, _source, _sourceActionController);
 
+        public override void ReadyAction(
+          UnitCtrl _source,
+          UnitActionController _sourceActionController,
+          Skill _skill)
+        {
+            base.ReadyAction(_source, _sourceActionController, _skill);
+            if (AbnormalStateFieldAction == null)
+            {
+                return;
+            }
+            UnitCtrl.eAbnormalState abnormalState = AbnormalStateDic[(eChangeSpeedType)ActionDetail1];
+            AbnormalStateFieldAction.IsTargetAbnormalStateBuff = UnitCtrl.ABNORMAL_CONST_DATA[abnormalState].IsBuff;
+        }
+
         public override void ExecAction(
           UnitCtrl _source,
           BasePartsData _target,
@@ -88,7 +106,7 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary,
+          ValueDictionary _valueDictionary,
           Action<string> action)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
@@ -107,7 +125,9 @@ namespace Elements
                 case 11:
                 case 12:
                 case 13:
-                    if (_target.Owner.ModeChangeUnableStateBarrier)
+                case 15:
+                    if (_target.Owner.ModeChangeUnableStateBarrier
+                        || _target.Owner.TriggerStealthUnableStateBarrier)
                     {
                         action($"目标处于MODECHANGE状态，技能{actionDetail.GetDescription()}无效！");
                         return;
@@ -115,16 +135,34 @@ namespace Elements
                     break;
                 case 1:
                 case 2:
-                    if (_target.Owner.OverwriteSpeedDataCount > 0)
+                    if (!battleManager.IsReleaseSkillHasteLogic)
                     {
-                        action($"存在强制速度改变，技能{actionDetail.GetDescription()}无效！");
-                        return;
+                        if (_target.Owner.OverwriteSpeedDataCount > 0)
+                        {
+                            action($"存在强制速度改变，技能{actionDetail.GetDescription()}无效！");
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        if (_target.Owner.OverwriteSpeedDataCount >= 1)
+                        {
+                            var abnormalState0 = ChangeSpeedAction.AbnormalStateDic[(ChangeSpeedAction.eChangeSpeedType)base.ActionDetail1];
+                            if (!_target.Owner.IsAbnormalState(abnormalState0))
+                            {
+                                action($"目标不处于{abnormalState0.GetDescription()}状态，技能{actionDetail.GetDescription()}无效！");
+                                return;
+                            }
+                        }
+
                     }
                     break;
             }
 
-            double pp = BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel());
-            float num = BattleManager.Random(0.0f, 1f, new RandomData(_source, _target.Owner, ActionId, 6, (float)pp));
+            // double pp = BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target);
+            double pp = BattleUtil.CalcDodgeByLevelDiffUseParam(_skill.Level, _source, _target, IsExEquipSkillAction, 1.0f);
+            var randomData = new RandomData(_source, _target.Owner, ActionId, 6, pp);
+            float num = BattleManager.Random(0.0f, 1f, ref randomData);
             //start add
             if (MyGameCtrl.Instance.tempData.isGuildBattle && MyGameCtrl.Instance.tempData.randomData.TryJudgeRandomSpecialSetting(_source, _target.Owner, _skill, ActionType, BattleHeaderController.CurrentFrameCount, out float fix))
             {
@@ -134,7 +172,12 @@ namespace Elements
             UnitCtrl owner = _target.Owner;
             var flag = false;
             SealData unableStateGuardData = owner.UnableStateGuardData;
-            if (_source.IsOther != owner.IsOther && ChangeSpeedAction.IsUnableAbnormalState(abnormalState) && unableStateGuardData != null && unableStateGuardData.GetCurrentCount() > 0 && !owner.IsNoDamageMotion() && !owner.IsAbnormalState(UnitCtrl.eAbnormalState.NO_ABNORMAL))
+            if (_source.IsOther != _target.Owner.IsOther && UnitCtrl.IsUnableAbnormalState(abnormalState) && _target.Owner.OnSetCrowndControlForLoopTriggerListCall())
+            {
+                action($"目标处于行动不能，击飞，拉拽免疫效果，技能无效!");
+                return;
+            }
+            if (_source.IsOther != owner.IsOther && UnitCtrl.IsUnableAbnormalState(abnormalState) && unableStateGuardData != null && unableStateGuardData.GetCurrentCount() > 0 && !owner.IsNoDamageMotion() && !owner.IsAbnormalState(UnitCtrl.eAbnormalState.NO_ABNORMAL))
             {
                 if (unableStateGuardData.DisplayCount)
                 {
@@ -142,7 +185,7 @@ namespace Elements
                 }
                 flag = true;
             }
-            if (!flag && (num < (double)BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel()) || TargetAssignment == eTargetAssignment.OWNER_SITE))
+            if (!flag && (num < pp || TargetAssignment == eTargetAssignment.OWNER_SITE))
             {
                 AppendIsAlreadyExeced(_target.Owner, _num);
                 UnitCtrl.eAbnormalState abnormalState2 = AbnormalStateDic[(eChangeSpeedType)ActionDetail1];
@@ -155,16 +198,16 @@ namespace Elements
                     UnitCtrl _source1 = _source;
                     owner.SetBuffParam(UnitCtrl.BuffParamKind.NUM, dictionary, 0.5f, skillId, _source1, true, eEffectType.COMMON, true, false);
                 }*/
-                float num2 = _valueDictionary[eValueNumber.VALUE_1];
+                double num2 = _valueDictionary[eValueNumber.VALUE_1];
                 if (abnormalState2 == UnitCtrl.eAbnormalState.HASTE && !BattleUtil.LessThanOrApproximately(num2 + _target.Owner.CalcAbnormalStateSpeed(), 1f))
                 {
-                    _target.Owner.SetBuffParam(UnitCtrl.BuffParamKind.NUM, UnitCtrl.BuffParamKind.NUM, new Dictionary<BasePartsData, FloatWithEx>
+                    _target.Owner.SetBuffParam(UnitCtrl.BuffParamKind.NUM, UnitCtrl.BuffParamKind.NUM, new Dictionary<BasePartsData, LongWithEx>
                     {
                         {
                             _target,
                             0
                         }
-                    }, 0.5f, _skill.SkillId, _source, _despelable: true, eEffectType.COMMON, _isBuff: true, _additional: false, _isShowIcon: false);
+                    }, 0.5f, _skill.SkillId, _source, _despelable: true, eEffectType.COMMON, _isBuff: true, _additional: false, _isShowIcon: false, _actionId: ActionId);
                 }
                 MyGameCtrl myGameCtrl = MyGameCtrl.Instance;
                 if(myGameCtrl.tempData.isGuildBattle)// && _target.Owner.IsBoss)
@@ -176,7 +219,8 @@ namespace Elements
                     }
                 }
                 //_target.Owner.SetAbnormalState(_source, abnormalState, AbnormalStateFieldAction == null ? (float)_valueDictionary[eValueNumber.VALUE_3] : 90f, this, _skill, _valueDictionary[eValueNumber.VALUE_1], _isDamageRelease: (ActionDetail2 == 1));
-                _target.Owner.SetAbnormalState(_source, abnormalState, (base.AbnormalStateFieldAction == null) ?(float) _valueDictionary[eValueNumber.VALUE_3] : 90f, this, _skill, num2, 0f, _reduceEnergy: false, base.ActionDetail2 == 1, 1f, _valueDictionary[eValueNumber.VALUE_5] == 0f);
+                float slipExtendValue = abnormalState == UnitCtrl.eAbnormalState.CRYSTALIZE ? _target.Owner.GetSlipDamageExtendValue() : 1.0f;
+                _target.Owner.SetAbnormalState(_source, abnormalState, (base.AbnormalStateFieldAction == null) ?(float) _valueDictionary[eValueNumber.VALUE_3] * slipExtendValue : 90f, this, _skill, num2, 0f, _reduceEnergy: false, base.ActionDetail2 == 1, 1f, _valueDictionary[eValueNumber.VALUE_5] == 0f);
 
                 string describe = ((eChangeSpeedType)ActionDetail1).GetDescription() + ",值" + _valueDictionary[eValueNumber.VALUE_1] + ",持续时间：" + _valueDictionary[eValueNumber.VALUE_3] + "秒";
 
@@ -212,12 +256,12 @@ namespace Elements
                         break;
                     case 2:
                         {
-                            float value6 = _valueDictionary[eValueNumber.VALUE_6] / 100f;
+                            double value6 = _valueDictionary[eValueNumber.VALUE_6] / 100f;
                             if (_target.Owner.OnRecoverListForChangeSpeedDisableByMaxHp.ContainsKey(base.ActionId))
                             {
                                 break;
                             }
-                            _target.Owner.OnRecoverListForChangeSpeedDisableByMaxHp.Add(base.ActionId, delegate (float _hpAmount)
+                            _target.Owner.OnRecoverListForChangeSpeedDisableByMaxHp.Add(base.ActionId, delegate (double _hpAmount)
                             {
                                 if (BattleUtil.LessThanOrApproximately(value6, _hpAmount) && _target.Owner.IsAbnormalState(abnormalState))
                                 {
@@ -260,6 +304,7 @@ namespace Elements
 			case UnitCtrl.eAbnormalState.NPC_STUN:
 			case UnitCtrl.eAbnormalState.CRYSTALIZE:
 			case UnitCtrl.eAbnormalState.STUN2:
+			case UnitCtrl.eAbnormalState.CHAINED_ACN:
 				return true;
 			default:
 				return false;
@@ -269,8 +314,8 @@ namespace Elements
         public override void SetLevel(float _level)
         {
             base.SetLevel(_level);
-            Value[eValueNumber.VALUE_1] = (float)(MasterData.action_value_1 + MasterData.action_value_2 * _level);
-            Value[eValueNumber.VALUE_3] = (float)(MasterData.action_value_3 + MasterData.action_value_4 * _level);
+            Value[eValueNumber.VALUE_1] = MasterData.action_value_1 + MasterData.action_value_2 * _level;
+            Value[eValueNumber.VALUE_3] = MasterData.action_value_3 + MasterData.action_value_4 * _level;
         }
 
         public enum eChangeSpeedType
@@ -302,7 +347,9 @@ namespace Elements
             [Description("结晶")]
             CRYSTALIZE,
             [Description("击晕2")]
-            STUN2
+            STUN2,
+            [Description("拘束(ACN)")]
+            CHAINED_ACN = 15
         }
 
         public enum eCancelTriggerType

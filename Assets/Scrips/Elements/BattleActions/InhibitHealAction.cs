@@ -4,6 +4,7 @@
 // MVID: 81CDCA9F-D99D-4BB7-B092-3FE4B4616CF6
 // Assembly location: D:\PCRCalculator\解包数据\逆向dll\Assembly-CSharp.dll
 
+using System;
 using System.Collections.Generic;
 using Elements.Battle;
 using PCRCaculator.Guild;
@@ -42,13 +43,13 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+          ValueDictionary _valueDictionary)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
-            double pp = BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel());
+            double pp = BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target);
 
-            if (BattleManager.Random(0.0f, 1f,
-                    new RandomData(_source, _target.Owner, ActionId, 13, (float)pp)) < (double)BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel()))
+            var randomData = new RandomData(_source, _target.Owner, ActionId, 13, (float)pp);
+            if (BattleManager.Random(0.0f, 1f, ref randomData) < (double)BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target))
             {
                 AppendIsAlreadyExeced(_target.Owner, _num);
                 _target.Owner.SetAbnormalState(_source, abnormalStateDic[(eInhibitType)base.ActionDetail1], (base.AbnormalStateFieldAction == null) ? (float)_valueDictionary[eValueNumber.VALUE_2] : 9999f, this, _skill, _valueDictionary[eValueNumber.VALUE_1]);
@@ -70,8 +71,8 @@ namespace Elements
         public override void SetLevel(float _level)
         {
             base.SetLevel(_level);
-            base.Value[eValueNumber.VALUE_1] = Mathf.Max(0f, (float)((double)base.MasterData.action_value_1 + (double)base.MasterData.action_value_4 * (double)_level));
-            Value[eValueNumber.VALUE_2] = (float)(MasterData.action_value_2 + MasterData.action_value_3 * _level);
+            Value[eValueNumber.VALUE_1] = Math.Max(0, (double)MasterData.action_value_1 + (double)MasterData.action_value_4 * (double)_level);
+            Value[eValueNumber.VALUE_2] = MasterData.action_value_2 + MasterData.action_value_3 * _level;
         }
     }
 }

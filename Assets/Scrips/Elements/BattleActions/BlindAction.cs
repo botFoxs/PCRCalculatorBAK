@@ -13,12 +13,12 @@ namespace Elements
     public class BlindAction : ActionParameter
     {
         private const float PERCENTAGE_TO_RATE = 0.01f;
-        private enum eBlindType
+        public enum eBlindType
         {
             PHYSICAL,
             MAGIC
         }
-        private Dictionary<eBlindType, UnitCtrl.eAbnormalState> abnormalStateDic = new Dictionary<eBlindType, UnitCtrl.eAbnormalState>
+        public static readonly Dictionary<eBlindType, UnitCtrl.eAbnormalState> AbnormalStateDic = new Dictionary<eBlindType, UnitCtrl.eAbnormalState>
         {
             {
                 eBlindType.PHYSICAL,
@@ -42,12 +42,14 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary,
+          ValueDictionary _valueDictionary,
           System.Action<string> action)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
-            double judgeNum = (double)(_valueDictionary[eValueNumber.VALUE_3] * 0.01f) * BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel());
-                        double randomNum = BattleManager.Random(0.0f, 1f, new RandomData(_source, _target.Owner, ActionId, 5, (float)judgeNum));
+            // double judgeNum = (double)(_valueDictionary[eValueNumber.VALUE_3] * 0.01f) * BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target);
+            double judgeNum = BattleUtil.CalcDodgeByLevelDiffUseParam(_skill.Level, _source, _target, IsExEquipSkillAction, (float)(_valueDictionary[eValueNumber.VALUE_3] * 0.01f));
+            var randomData = new RandomData(_source, _target.Owner, ActionId, 5, (float)judgeNum);
+            double randomNum = BattleManager.Random(0.0f, 1f, ref randomData);
 
             if (MyGameCtrl.Instance.tempData.isGuildBattle && MyGameCtrl.Instance.tempData.randomData.TryJudgeRandomSpecialSetting(_source, _target.Owner, _skill, eActionType.BLIND, BattleHeaderController.CurrentFrameCount, out float fix))
             {
@@ -56,7 +58,7 @@ namespace Elements
             if (randomNum <=judgeNum)
             {
                 AppendIsAlreadyExeced(_target.Owner, _num);
-                _target.Owner.SetAbnormalState(_source, abnormalStateDic[(eBlindType)base.ActionDetail2], (base.AbnormalStateFieldAction == null) ? (float)_valueDictionary[eValueNumber.VALUE_1] : 90f, this, _skill, base.ActionDetail1);
+                _target.Owner.SetAbnormalState(_source, AbnormalStateDic[(eBlindType)base.ActionDetail2], (base.AbnormalStateFieldAction == null) ? (float)_valueDictionary[eValueNumber.VALUE_1] : 90f, this, _skill, base.ActionDetail1);
                 action("致盲");
                 //_target.Owner.SetAbnormalState(_source, UnitCtrl.eAbnormalState.PHYSICS_DARK, AbnormalStateFieldAction == null ? (float)_valueDictionary[eValueNumber.VALUE_1] : 90f, this, _skill, ActionDetail1);
             }
@@ -76,8 +78,8 @@ namespace Elements
         public override void SetLevel(float _level)
         {
             base.SetLevel(_level);
-            Value[eValueNumber.VALUE_1] = (float)(MasterData.action_value_1 + MasterData.action_value_2 * _level);
-            Value[eValueNumber.VALUE_3] = (float)(MasterData.action_value_3 + MasterData.action_value_4 * _level);
+            Value[eValueNumber.VALUE_1] = MasterData.action_value_1 + MasterData.action_value_2 * _level;
+            Value[eValueNumber.VALUE_3] = MasterData.action_value_3 + MasterData.action_value_4 * _level;
         }
     }
 }

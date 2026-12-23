@@ -14,6 +14,7 @@ namespace Elements
 
     public UnitActionController SourceActionController { get; set; }
 
+
     public override void StartField()
     {
       /*if ((Object) this.HGMNJJBLJIO != (Object) null)
@@ -28,45 +29,73 @@ namespace Elements
     {
     }
 
-    public override void OnExit(BasePartsData _parts)
+    protected override bool judgeWorking(UnitCtrl _unit)
     {
-      base.OnExit(_parts);
+      if (IsTargetAbnormalStateBuff)
+        return true;
+      if (_unit.ModeChangeUnableStateBarrier)
+        return false;
+      return !_unit.IsNoDamageMotion();
+    }
+
+    public override void OnExit(BasePartsData _parts, UnitCtrl _source)
+    {
+      base.OnExit(_parts, _source);
       TargetAction.ResetHitData();
       _parts.Owner.DisableAbnormalStateById(TargetAction.AbnormalStateFieldAction.TargetAbnormalState, TargetAction.ActionId, false);
     }
 
-    public override void OnEnter(BasePartsData _parts)
+    public override void OnEnter(BasePartsData _parts, UnitCtrl _source)
     {
       UnitCtrl owner = _parts.Owner;
-            if (this.TargetAction.ActionType == eActionType.CHANGE_SPEED && (this.TargetAction.ActionDetail1 == 1 || this.TargetAction.ActionDetail1 == 2) && owner.OverwriteSpeedDataCount > 0)
-            {
-                return;
-            }
-            base.OnEnter(_parts);
-      if (_parts.Owner.IsSummonOrPhantom)
-        TargetAction.AppendTargetNum(_parts.Owner, 0);
-      SourceActionController.ExecAction(TargetAction, PMHDBOJMEAD, _parts, 0, 0.0f);
+      if (TargetAction.IsChangeSpeedAction() && owner.OverwriteSpeedDataCount > 0)
+      {
+        return;
+      }
+      base.OnEnter(_parts, _source);
+      if (owner.IsSummonOrPhantom)
+        TargetAction.AppendTargetNum(owner, 0);
+      if (!TargetAction.IsAppendTargetNum(owner))
+        TargetAction.AppendTargetNum(owner, 0);
+      SourceActionController.ExecAction(TargetAction, Skill, _parts, 0, 0.0f, _ignoreProtect: true);
     }
 
-    public override void ResetTarget(UnitCtrl _unit, UnitCtrl.eAbnormalState _abnormalState)
+    public override void ResetTarget(UnitCtrl _unit, UnitCtrl.eAbnormalState _abnormalState, bool _strict)
     {
-      base.ResetTarget(_unit, _abnormalState);
-      if (TargetAction.AbnormalStateFieldAction.TargetAbnormalState != _abnormalState)
-        return;
-      TargetAction.ResetHitData();
-      if (!_unit.IsPartsBoss)
-            {
-                TargetList.Remove(_unit.GetFirstParts());
-                TargetSet.Remove(_unit.GetFirstParts());
-            }
+      base.ResetTarget(_unit, _abnormalState, _strict);
+      if (_strict)
+      {
+        if (TargetAction.AbnormalStateFieldAction.TargetAbnormalState != _abnormalState)
+          return;
+      }
       else
       {
-                for (int index = 0; index < _unit.BossPartsListForBattle.Count; ++index)
-                {
-                    TargetList.Remove(_unit.BossPartsListForBattle[index]);
-                    TargetSet.Remove(_unit.BossPartsListForBattle[index]);
-                }
-            }
+        if (UnitCtrl.GetAbnormalStateCategory(TargetAction.AbnormalStateFieldAction.TargetAbnormalState) != UnitCtrl.GetAbnormalStateCategory(_abnormalState))
+          return;
+      }
+      TargetAction.ResetHitData();
+      if (!_unit.IsPartsBoss)
+      {
+        TargetList.Remove(_unit.GetFirstParts());
+        TargetSet.Remove(_unit.GetFirstParts());
+      }
+      else
+      {
+        for (int index = 0; index < _unit.BossPartsListForBattle.Count; ++index)
+        {
+          TargetList.Remove(_unit.BossPartsListForBattle[index]);
+          TargetSet.Remove(_unit.BossPartsListForBattle[index]);
+        }
+      }
+      if (Enable)
+        updateTarget();
     }
+
+    public void CallUpdateTarget()
+    {
+      if (Enable)
+        updateTarget();
+    }
+
   }
 }

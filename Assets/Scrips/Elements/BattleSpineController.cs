@@ -7,6 +7,7 @@
 using System;
 using System.Collections;
 using System.Diagnostics;
+using System.IO;
 using Cute;
 using Elements.Battle;
 using Spine;
@@ -26,7 +27,11 @@ namespace Elements
         private const eShader pauseActionShader = eShader.VERTEX_COLOR_SEPARETE_GRAY_SCALE;
         private bool isIndependentBattleSync;
         //private static Yggdrasil<BattleSpineController> staticSingletonTree;
+#if ENABLE_THREADING
+        private BattleManager staticBattleManager;
+#else
         private static BattleManager staticBattleManager;
+#endif
         public bool quickNotActive = true;
 
         public UnitCtrl Owner { get; set; }
@@ -180,12 +185,31 @@ namespace Elements
             RealLateUpdate();
         }
 
-        public void RealUpdate()
+        public void LightUpdate(float deltaTime)
+        {
+			if (valid)
+			{
+				deltaTime *= timeScale;
+#if UNITY_5_3_OR_NEWER
+				skeleton.Update(deltaTime);
+#endif
+				state.Update(deltaTime);
+#if UNITY_5_3_OR_NEWER
+				state.LightApply(skeleton);
+#endif
+			}
+		}
+
+        public void RealUpdate(bool light=false)
         {
             if (!isActiveAndEnabled)
                 return;
-            if (battleManager != null)
-                Update(IsConstantVelocity ? battleManager.DeltaTime_60fps / Time.timeScale : battleManager.DeltaTime_60fps);
+            if (battleManager != null){
+                if (light)
+                    LightUpdate(IsConstantVelocity ? BattleManager.DeltaTime_60fps / Time.timeScale : BattleManager.DeltaTime_60fps);
+                else
+                    Update(IsConstantVelocity ? BattleManager.DeltaTime_60fps / Time.timeScale : BattleManager.DeltaTime_60fps);
+            }
             else 
              base.Update();
         }
@@ -287,7 +311,7 @@ namespace Elements
         private IEnumerator updateAnime(float _startTime, float _endTime, int _thisId)
         {
             BattleSpineController battleSpineController = this;
-            float deltaTime = battleSpineController.battleManager != null ? battleSpineController.battleManager.DeltaTime_60fps : 0.03333334f;
+            float deltaTime = battleSpineController.battleManager != null ? BattleManager.DeltaTime_60fps : 0.03333334f;
             float time = _startTime;
             bool callDamageEvent = battleSpineController.Owner != null && battleSpineController.AnimationName == battleSpineController.ConvertAnimeIdToAnimeName(eSpineCharacterAnimeId.DAMEGE, battleSpineController.Owner.MotionPrefix);
             while (battleSpineController.startedCoroutineId == _thisId)

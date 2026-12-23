@@ -12,18 +12,74 @@ namespace Elements
   [Serializable]
   public class DamageData
   {
+    [ThreadStatic]
+    private static Stack<DamageData> s_pool;
+
+    public static DamageData Rent()
+    {
+        if (s_pool != null && s_pool.Count > 0)
+            return s_pool.Pop();
+        return new DamageData();
+    }
+
+    public void Return()
+    {
+        Target = null;
+        Source = null;
+        StrikeBackSource = null;
+        SourceForDamageNumEffect = null;
+        LimitDamageFunc = null;
+        ExecAbsorber = null;
+        OverrideDamageLimit = -1;
+        DamegeNumScale = 1f;
+        TargetIncludeMyTeam = false;
+        IgnoreTalentBonusForRatioSlip = false;
+        IgnoreStrikeBackAndAllUnitDamageCutTrigger = false;
+        IgnoreLogBarrier = false;
+        IsLogBarrierCritical = false;
+        LogBarrierExpectedIsNoDamageByResist = false;
+        IgnoreDef = false;
+        IsDivisionDamage = false;
+        IsSlipDamage = false;
+        DamageNumMagic = false;
+        IsAlwaysChargeEnegry = false;
+        CriticalRate = 0f;
+        CriticalRateForLogBarrier = 0f;
+        CriticalDamageRate = 0.0;
+        DamageType = eDamageType.NONE;
+        ActionType = eActionType.ATTACK;
+        DefPenetrate = 0;
+        LifeSteal = 0;
+        s_pool ??= new Stack<DamageData>();
+        s_pool.Push(this);
+    }
+
     public eDamageSoundType DamageSoundType { get; set; }
-    public FloatWithEx critVar;
+    public DoubleWithEx critVar;
     public BasePartsData Target { get; set; }
 
-    public FloatWithEx TotalDamageForLogBarrier { get; set; }
+    public LongWithEx TotalDamageForLogBarrier { get; set; }
 
     public bool IsLogBarrierCritical { get; set; }
 
-    public FloatWithEx LogBarrierExpectedDamage { get; set; }
-        public FloatWithEx LogBarrierExpectedDamageForEnergyCalc { get; set; }
+    public bool TargetIncludeMyTeam { get; set; }
 
-    public FloatWithEx Damage { get; set; }
+    public bool IgnoreTalentBonusForRatioSlip { get; set; }
+
+    public UnitCtrl SourceForDamageNumEffect { get; set; } // TODO check where use
+
+    public long OverrideDamageLimit { get; set; } = -1;
+
+    public bool IgnoreStrikeBackAndAllUnitDamageCutTrigger { get; set; } // TODO check where set
+    public bool IgnoreLogBarrier { get; set; }
+
+    public LongWithEx LogBarrierExpectedDamage { get; set; }
+
+    public LongWithEx LogBarrierExpectedDamageForEnergyCalc { get; set; }
+
+    public bool LogBarrierExpectedIsNoDamageByResist { get; set; }
+
+    public LongWithEx Damage { get; set; }
 
     public UnitCtrl Source { get; set; }
         public UnitCtrl StrikeBackSource
@@ -41,7 +97,7 @@ namespace Elements
 
     public eDamageEffectType DamegeEffectType { get; set; }
 
-    public int DefPenetrate { get; set; }
+    public long DefPenetrate { get; set; }
 
     public eActionType ActionType { get; set; }
 
@@ -49,21 +105,21 @@ namespace Elements
 
     public bool IsDivisionDamage { get; set; }
 
-    public int LifeSteal { get; set; }
-        public Func<float, float> LimitDamageFunc
-        {
-            get;
-            set;
-        }
-        public bool IsSlipDamage { get; set; }
+    public long LifeSteal { get; set; }
+    public Func<double, double> LimitDamageFunc
+    {
+        get;
+        set;
+    }
+    public bool IsSlipDamage { get; set; }
 
-    public float CriticalDamageRate { get; set; }
+    public double CriticalDamageRate { get; set; }
 
     public bool DamageNumMagic { get; set; }
 
     public float DamegeNumScale { get; set; } = 1f;
 
-    public Func<int, int> ExecAbsorber { get; set; }
+    public Func<long, long> ExecAbsorber { get; set; }
         public bool IsAlwaysChargeEnegry
         {
             get;

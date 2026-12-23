@@ -42,12 +42,17 @@ namespace Elements
 			base.ExecActionOnStart(_skill, _source, _sourceActionController);
 		}
 
-		public override void ExecAction(UnitCtrl _source, BasePartsData _target, int _num, UnitActionController _sourceActionController, Skill _skill, float _starttime, Dictionary<int, bool> _enabledChildAction, Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+		public override void ExecAction(UnitCtrl _source, BasePartsData _target, int _num, UnitActionController _sourceActionController, Skill _skill, float _starttime, Dictionary<int, bool> _enabledChildAction, ValueDictionary _valueDictionary)
 		{
 			base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
 			AppendIsAlreadyExeced(_target.Owner, _num);
 			UnitCtrl.eAbnormalState abnormalState = AbnormalStateDic[(eSpyType)base.ActionDetail1];
 			List<UnitCtrl> targetList = (_target.Owner.IsOther ? base.battleManager.EnemyList : base.battleManager.UnitList);
+			foreach (UnitCtrl tauntTarget in _target.Owner.TauntTargetList)
+			{
+				tauntTarget.EnableAbnormalState(UnitCtrl.eAbnormalState.TAUNT, _enable: false);
+			}
+			_target.Owner.TauntTargetList.Clear();
 			_target.Owner.SetAbnormalState(_source, abnormalState, (base.AbnormalStateFieldAction == null) ? (float)_valueDictionary[eValueNumber.VALUE_1] : 90f, this, _skill);
 			_target.Owner.AppendCoroutine(updateSpy(_target.Owner, targetList), ePauseType.SYSTEM, _target.Owner);
 			eCancelTriggerType actionDetail = (eCancelTriggerType)base.ActionDetail2;
@@ -67,7 +72,7 @@ namespace Elements
 		public override void SetLevel(float _level)
 		{
 			base.SetLevel(_level);
-			base.Value[eValueNumber.VALUE_1] = (float)((double)base.MasterData.action_value_1 + (double)base.MasterData.action_value_2 * (double)_level);
+			base.Value[eValueNumber.VALUE_1] = (double)base.MasterData.action_value_1 + (double)base.MasterData.action_value_2 * (double)_level;
 		}
 
 		private IEnumerator updateSpy(UnitCtrl _target, List<UnitCtrl> _targetList)
@@ -79,7 +84,7 @@ namespace Elements
 				{
 					yield break;
 				}
-				if (!_targetList.Exists((UnitCtrl e) => ((!e.IsDead && (long)e.Hp > 0) || e.HasUnDeadTime) && !e.IsStealth && !e.IsAbnormalState(UnitCtrl.eAbnormalState.SPY)))
+				if (!_targetList.Exists((UnitCtrl e) => ((!e.IsDead && (long)e.Hp > 0) || e.HasUnDeadTime) && !e.IsStealth && !e.IsAbnormalState(UnitCtrl.eAbnormalState.SPY) && !e.IsEtherealization()))
 				{
 					break;
 				}
@@ -88,6 +93,13 @@ namespace Elements
 			foreach (UnitCtrl _target2 in _targetList)
 			{
 				_target2.DispelAbnormalState(UnitCtrl.eAbnormalState.SPY);
+				foreach (SealData sealData in _target2.SealDictionary.Values)
+				{
+					if (sealData.IsEtherealization)
+					{
+						sealData.RemoveSeal(sealData.Count, _isPassiveSeal: true);
+					}
+				}
 			}
 		}
 	}

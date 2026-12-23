@@ -6,6 +6,7 @@
 
 using System.Collections;
 using System.Collections.Generic;
+using Elements.Battle;
 
 namespace Elements
 {
@@ -17,8 +18,8 @@ namespace Elements
     private ActionParameter repeatAction;
     private ActionParameter failAction;
     private ActionParameter successAction;
-    private float totalDamage;
-    private float triggerDamage;
+    private long totalDamage;
+    private long triggerDamage;
     private bool isLoopMotion;
     private bool cancelAction;
     private float duration;
@@ -45,7 +46,7 @@ namespace Elements
               return;
           cancelAction = true;
           isLoopMotion = false;
-          totalDamage = 0.0f;
+          totalDamage = 0;
       };
     }
 
@@ -54,8 +55,8 @@ namespace Elements
       UnitActionController _sourceActionController,
       Skill _skill)
     {
-            totalDamage = 0.0f;
-            base.ReadyAction(_source, _sourceActionController, _skill);
+      totalDamage = 0;
+      base.ReadyAction(_source, _sourceActionController, _skill);
       if (repeatAction != null)
         repeatAction.CancelByIfForAll = true;
       if (failAction != null)
@@ -73,12 +74,12 @@ namespace Elements
       Skill _skill,
       float _starttime,
       Dictionary<int, bool> _enabledChildAction,
-      Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+      ValueDictionary _valueDictionary)
     {
       base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
-      duration = _valueDictionary[eValueNumber.VALUE_1];
-      repeatTime = _valueDictionary[eValueNumber.VALUE_2];
-      triggerDamage = _valueDictionary[eValueNumber.VALUE_3];
+      duration = (float)_valueDictionary[eValueNumber.VALUE_1];
+      repeatTime = (float)_valueDictionary[eValueNumber.VALUE_2];
+      triggerDamage = BattleUtil.DoubleToLong(_valueDictionary[eValueNumber.VALUE_3]);
       isLoopMotion = true;
       cancelAction = false;
       _sourceActionController.AppendCoroutine(updateStartMotion(_source, _sourceActionController, _skill), ePauseType.SYSTEM, _skill.BlackOutTime > 0.0 ? _source : null);
@@ -111,9 +112,14 @@ namespace Elements
       yield return null;
       float timer = motionRepeatAction.duration;
       float repeatTimer = 0.0f;
-      while (!motionRepeatAction.isActionCancel(_source, _sourceActionController, _skill))
+      while (true)
       {
-        repeatTimer -= motionRepeatAction.battleManager.DeltaTime_60fps;
+        if (motionRepeatAction.isActionCancel(_source, _sourceActionController, _skill))
+        {
+          motionRepeatAction.totalDamage = 0;
+          yield break;
+        }
+        repeatTimer -= BattleManager.DeltaTime_60fps;
         if (repeatTimer < 0.0 && !motionRepeatAction.cancelAction)
         {
           repeatTimer = motionRepeatAction.repeatTime;
@@ -146,9 +152,10 @@ namespace Elements
           motionRepeatAction.isLoopMotion = false;
           break;
         }
-        timer -= motionRepeatAction.battleManager.DeltaTime_60fps;
+        timer -= BattleManager.DeltaTime_60fps;
         if (timer < 0.0)
         {
+          motionRepeatAction.totalDamage = 0;
           _sourceActionController.CreateNormalPrefabWithTargetMotion(_skill, 2, false);
           foreach (ShakeEffect shakeEffect in _skill.ShakeEffects)
           {
@@ -159,7 +166,7 @@ namespace Elements
           {
             motionRepeatAction.successAction.ReadyAction(_source, _sourceActionController, _skill);
             motionRepeatAction.successAction.CancelByIfForAll = false;
-            _sourceActionController.ExecUnitActionWithDelay(motionRepeatAction.successAction, _skill, false, (uint) motionRepeatAction.failAction.DepenedActionId > 0U);
+            _sourceActionController.ExecUnitActionWithDelay(motionRepeatAction.successAction, _skill, false, (uint) motionRepeatAction.successAction.DepenedActionId > 0U);
           }
           _source.PlayAnimeNoOverlap(_skill.AnimId, _skill.SkillNum, 2);
           _sourceActionController.AppendCoroutine(motionRepeatAction.updateEndMotion(_source, _sourceActionController, _skill), ePauseType.SYSTEM, _skill.BlackOutTime > 0.0 ? _source : null);

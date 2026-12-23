@@ -1,19 +1,27 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
 using Elements.Battle;
 using PCRCaculator;
 using PCRCaculator.Battle;
 using PCRCaculator.Guild;
+using PCRCaculator.SQL;
 using Spine.Unity;
 using UnityEngine;
 using UnityEngine.UI;
+using Newtonsoft.Json;
+using Debug = UnityEngine.Debug;
 
 namespace Elements
 {
     public class MyGameCtrl : MonoBehaviour
     {
+#if ENABLE_THREADING
+        [ThreadStatic]
+#endif
         public static MyGameCtrl Instance;
         public Transform unitParent;
         public Transform enemyParent;
@@ -22,6 +30,9 @@ namespace Elements
         public GameObject prefab2;
         public GameObject battleUnitPrefab;
         public GameObject firearmPrefab;
+#if UNITY_5_3_OR_NEWER
+        private BattleSimulationServer battleServer;
+#endif
         //public GameObject emptyObject;
 
 
@@ -29,13 +40,16 @@ namespace Elements
         public TempData tempData;
         public List<UnitCtrl> playerUnitCtrl;
         public List<UnitCtrl> enemyUnitCtrl;
+        public List<UnitCtrl> extraEffectEnemyUnitCtrl;
         public Dictionary<int, UnitCtrlData> allUnitCtrlDataDic = new Dictionary<int, UnitCtrlData>();
+
+        public BattleStatistics BattleStats = new BattleStatistics();
 
         private int finishCount;
         private MainManager mainManager;
         private BattleManager staticBattleManager;
         public Dictionary<int, UnitCtrl> playerUnitCtrlDic = new Dictionary<int, UnitCtrl>();
-        public Dictionary<int, UnitCtrl> enemyUnitCtrlDic = new Dictionary<int, UnitCtrl>();
+        // public Dictionary<int, UnitCtrl> enemyUnitCtrlDic = new Dictionary<int, UnitCtrl>();
 
         public bool IsGAUbMode;
         public bool isGAEvaluateFinished;
@@ -44,42 +58,337 @@ namespace Elements
         public bool IsSemanMode;
         public bool ForceAutoMode;
 
+        private bool hasPendingServerSetState;
+        private bool pendingServerAllSet;
+        private List<bool> pendingServerSetToggles = new List<bool>();
+
         public InputField stopFrameText;
-        public int stopFrame;
+        public int stopFrame = -1;
         public int CurrentSeedForSave { get; set; }
         //public bool ignoreEffects => false;//!tempData.SettingData.useSkillEffects;
 
 
         private const float SPINE_SCALE = 0.01f;
+        private const int LABYRINTH_ID_MIN = 770000000;
+        private const int LABYRINTH_ID_MAX = 771000000;
+        private const int LABYRINTH_RELIC_EFFECT_ENEMY_ID = 770999901;
 
-        private void Awake()
+        public void Awake()
         {
             Instance = this;
-            
+
             //System.IO.File.WriteAllText("fieldnames.txt",
             //    string.Join("\n", typeof(UnitCtrl).GetProperties().Select(p => p.Name)));
         }
-        private void Start()
+#if UNITY_5_3_OR_NEWER
+        private void OnStartServerButtonClick()
         {
+            if (battleServer == null)
+            {
+                var serverObject = new GameObject("BattleSimulationServer");
+                serverObject.transform.parent = transform;
+                battleServer = serverObject.AddComponent<BattleSimulationServer>();
+                Debug.Log("HTTP服务器已启动");
+            }
+            else
+            {
+                Destroy(battleServer.gameObject);
+                battleServer = null;
+                Debug.Log("HTTP服务器已停止");
+            }
+        }
+#endif
+        private static bool IsLabyrinthId(int id)
+        {
+            return id >= LABYRINTH_ID_MIN && id < LABYRINTH_ID_MAX;
+        }
+
+        public static void ConfigureLabyrinthContext(
+            TempData battleTempData,
+            int requestedQuestId = 0,
+            int requestedDifficulty = 0)
+        {
+            if (battleTempData == null)
+                return;
+
+            var manager = MainManager.Instance;
+            int selectedQuestId = requestedQuestId != 0 ? requestedQuestId : battleTempData.waveGroupId;
+            labyrinth_quest_data questData = null;
+            bool hasQuestData = selectedQuestId != 0
+                && manager?.LabyrinthQuestDataDic != null
+                && manager.LabyrinthQuestDataDic.TryGetValue(selectedQuestId, out questData);
+
+            int labyrinthEnemyId = battleTempData.guildEnemy?
+                .FirstOrDefault(enemy => enemy != null && (IsLabyrinthId(enemy.enemy_id)
+                    || manager?.LabyrinthEnemyParameterDic?.ContainsKey(enemy.enemy_id) == true))?
+                .enemy_id ?? 0;
+            bool hasSelectedEnemies = battleTempData.guildEnemy?.Any(enemy => enemy != null) == true;
+            // 已选敌人决定战斗类型，避免旧的任务或波次 ID 将普通战斗误判为黎明界。
+            bool isLabyrinthBattle = labyrinthEnemyId != 0
+                || (!hasSelectedEnemies && (hasQuestData
+                    || IsLabyrinthId(selectedQuestId)
+                    || IsLabyrinthId(battleTempData.waveGroupId)));
+
+            battleTempData.IsLabyrinthBattle = isLabyrinthBattle;
+            if (!isLabyrinthBattle)
+            {
+                battleTempData.LabyrinthQuestId = 0;
+                battleTempData.LabyrinthDifficulty = 0;
+                battleTempData.LabyrinthExtraEffectContentType = 0;
+                if (IsLabyrinthId(battleTempData.waveGroupId)
+                    || manager?.LabyrinthQuestDataDic?.ContainsKey(battleTempData.waveGroupId) == true)
+                {
+                    battleTempData.waveGroupId = 0;
+                }
+                return;
+            }
+
+            if (selectedQuestId == 0)
+                selectedQuestId = labyrinthEnemyId;
+            if (selectedQuestId == 0)
+                throw new InvalidOperationException("Labyrinth战斗缺少LabyrinthQuestId或WaveGroupId。");
+
+            if (battleTempData.waveGroupId == 0 && questData != null)
+                battleTempData.waveGroupId = questData.wave_group_id;
+
+            int questType = questData?.quest_type ?? ((selectedQuestId / 10000) % 10 == 3 ? 3 : 1);
+            int difficulty = requestedDifficulty;
+
+            if (difficulty <= 0)
+            {
+                throw new InvalidOperationException(
+                    $"Labyrinth战斗缺少有效LabyrinthDifficulty: questId={selectedQuestId}, difficulty={difficulty}。");
+            }
+
+            if (manager?.LabyrinthDifficultyEnemyDataDic == null
+                || !manager.LabyrinthDifficultyEnemyDataDic.ContainsKey(difficulty))
+            {
+                throw new InvalidOperationException(
+                    $"Labyrinth难度数据不存在: questId={selectedQuestId}, difficulty={difficulty}。");
+            }
+
+            battleTempData.LabyrinthQuestId = selectedQuestId;
+            battleTempData.LabyrinthDifficulty = difficulty;
+            battleTempData.LabyrinthExtraEffectContentType = questType == 3
+                ? (int)eBattleCategory.LABYRINTH_EX
+                : (int)eBattleCategory.LABYRINTH;
+        }
+
+        public static extra_effect_data GetExtraEffectEnemyData(TempData _tempData)
+        {
+            Dictionary<int, extra_effect_data> extra_effect_enemy = MainManager.Instance.ExtraEffectDataDic;
+            int enemy_id = _tempData?.guildEnemy?.FirstOrDefault()?.enemy_id ?? 0;
+            int content_type = 0;
+            if (_tempData?.IsLabyrinthBattle == true)
+            {
+                content_type = _tempData.LabyrinthExtraEffectContentType;
+                enemy_id = _tempData.LabyrinthQuestId;
+            }
+            else if (enemy_id >= 900000000)
+            {
+                var kind = enemy_id / 1000 % 10;
+                content_type = kind == 0 ? (int)eBattleCategory.ABYSS_BATTLE : (int)eBattleCategory.ABYSS_BOSS_BATTLE;
+                enemy_id = _tempData.waveGroupId; // TODO move in tempData
+            }
+            else if (enemy_id >= 800000000)
+            {
+                content_type = (int)eBattleCategory.TALENT_QUEST;
+                enemy_id = _tempData.waveGroupId; // TODO move in tempData
+            }
+            else if (enemy_id >= 760000000)
+            {
+                content_type = (int)eBattleCategory.MIRAGE_NEMESIS;
+            }
+            else if (enemy_id >= 750000000)
+            {
+                content_type = (int)eBattleCategory.MIRAGE_FLOOR_QUEST;
+            }
+            else if (enemy_id >= 500000000)
+            {
+                content_type = (int)eBattleCategory.DUNGEON;
+                // TODO use quest
+            }
+            else if (enemy_id >= 400000000)
+            {
+                content_type = (int)eBattleCategory.CLAN_BATTLE;
+            }
+            if (extra_effect_enemy == null)
+                return null;
+
+            foreach (var extraEffect in extra_effect_enemy.Values)
+            {
+                if (extraEffect == null
+                    || extraEffect.target_value_2 != 0
+                    || extraEffect.content_type != content_type)
+                {
+                    continue;
+                }
+
+                if (_tempData?.IsLabyrinthBattle == true)
+                {
+                    if (extraEffect.target_value_1 == enemy_id)
+                        return extraEffect;
+                }
+                else if (extraEffect.target_value_1 == enemy_id
+                    || extraEffect.extra_effect_id == enemy_id
+                    || extraEffect.extra_effect_id == _tempData.waveGroupId)
+                {
+                    return extraEffect;
+                }
+            }
+            return null;
+        }
+
+        public static List<ExtraEffectEnemySlot> BuildExtraEffectEnemySlots(TempData battleTempData)
+        {
+            var result = new List<ExtraEffectEnemySlot>();
+            var extraEffectData = GetExtraEffectEnemyData(battleTempData);
+            if (extraEffectData != null)
+            {
+                foreach (var slot in extraEffectData.EnemySlots)
+                {
+                    result.Add(new ExtraEffectEnemySlot(
+                        slot.enemyId,
+                        slot.execTiming,
+                        ExtraEffectEnemySource.ExtraEffectData,
+                        extraEffectData.extra_effect_id));
+                }
+            }
+
+            if (battleTempData?.IsLabyrinthBattle == true)
+            {
+                if (!MainManager.Instance.LabyrinthDifficultyEnemyDataDic.TryGetValue(
+                        battleTempData.LabyrinthDifficulty,
+                        out var difficultyData))
+                {
+                    throw new InvalidOperationException(
+                        $"Labyrinth难度环境数据不存在: questId={battleTempData.LabyrinthQuestId}, "
+                        + $"difficulty={battleTempData.LabyrinthDifficulty}。");
+                }
+
+                foreach (var slot in difficultyData.EnemySlots)
+                {
+                    result.Add(new ExtraEffectEnemySlot(
+                        slot.enemyId,
+                        slot.execTiming,
+                        ExtraEffectEnemySource.LabyrinthDifficulty,
+                        difficultyData.difficulty));
+                }
+            }
+
+            return result;
+        }
+
+        private static void AppendExtraEffectEnemies(TempData battleTempData)
+        {
+            var slots = BuildExtraEffectEnemySlots(battleTempData);
+            var resolvedSlots = new List<ExtraEffectEnemySlot>(slots.Count);
+            battleTempData.extra_effect_cnt = 0;
+            battleTempData.LabyrinthRelicSkillEnemyId = 0;
+
+            foreach (var slot in slots)
+            {
+                if (!TryResolveExtraEffectEnemy(slot.EnemyId, out var enemyData))
+                {
+                    string message = $"找不到环境Buff敌人: enemyId={slot.EnemyId}, source={slot.Source}, "
+                        + $"sourceId={slot.SourceId}, questId={battleTempData.LabyrinthQuestId}, "
+                        + $"difficulty={battleTempData.LabyrinthDifficulty}";
+                    if (battleTempData.IsLabyrinthBattle)
+                        throw new InvalidOperationException(message);
+
+                    Debug.LogError(message);
+                    continue;
+                }
+
+                battleTempData.guildEnemy.Add(enemyData);
+                resolvedSlots.Add(slot);
+                battleTempData.extra_effect_cnt++;
+            }
+
+            if (battleTempData.LabyrinthRelicBattleSkillSpecs != null &&
+                battleTempData.LabyrinthRelicBattleSkillSpecs.Count > 0)
+            {
+                if (!TryResolveExtraEffectEnemy(LABYRINTH_RELIC_EFFECT_ENEMY_ID, out var relicEnemyData))
+                {
+                    throw new InvalidOperationException(
+                        $"找不到遗物效果敌人: enemyId={LABYRINTH_RELIC_EFFECT_ENEMY_ID}, "
+                        + $"questId={battleTempData.LabyrinthQuestId}, "
+                        + $"difficulty={battleTempData.LabyrinthDifficulty}");
+                }
+
+                battleTempData.guildEnemy.Add(relicEnemyData);
+                battleTempData.extra_effect_cnt++;
+                battleTempData.LabyrinthRelicSkillEnemyId = LABYRINTH_RELIC_EFFECT_ENEMY_ID;
+            }
+
+            battleTempData.ExtraEffectEnemySlots = resolvedSlots;
+        }
+
+        private static bool TryResolveExtraEffectEnemy(int enemyId, out EnemyData enemyData)
+        {
+            var manager = MainManager.Instance;
+            return manager.LabyrinthEnemyParameterDic.TryGetValue(enemyId, out enemyData)
+                || manager.EnemyDataDic.TryGetValue(enemyId, out enemyData)
+                || manager.TalentQuestEnemyParameterDic.TryGetValue(enemyId, out enemyData)
+                || manager.AbyssEnemyParameterDic.TryGetValue(enemyId, out enemyData)
+                || manager.MirageEnemyParameterDic.TryGetValue(enemyId, out enemyData);
+        }
+
+
+        public void Start()
+        {
+            isBattleFinish = false;
             staticBattleManager = BattleManager.Instance;
-            if(MainManager.Instance == null)
+            mainManager = MainManager.Instance;
+            tempData = new TempData();
+#if UNITY_5_3_OR_NEWER
+            if (CommandLineServer.serverMode)
             {
                 return;
             }
-            mainManager = MainManager.Instance;
+#else
+                return;
+#endif
+            if (MainManager.Instance == null)
+            {
+                return;
+            }
             IsAutoMode = mainManager.isAutoMode;
             IsSetMode = mainManager.isSetMode;
             IsSemanMode = mainManager.isSemanMode;
-            tempData = new TempData();
             tempData.playerList = mainManager.PlayerDataForBattle;
             if (mainManager.IsGuildBattle)
             {
-                tempData.guildEnemy = mainManager.GuildBattleData.enemyData;
+                var playerGroup = mainManager.GuildBattleData.SettingData.GetCurrentPlayerGroup();
+                tempData.guildEnemy = new List<EnemyData>(mainManager.GuildBattleData.enemyData);
+                tempData.waveGroupId = playerGroup.waveGroupId;
+                ConfigureLabyrinthContext(
+                    tempData,
+                    playerGroup.labyrinthQuestId,
+                    playerGroup.labyrinthDifficulty);
+                if (tempData.IsLabyrinthBattle)
+                {
+                    tempData.LabyrinthRelicBattleSkillSpecs = LabyrinthRelicTempData.Instance.CreateBattleSkillSpecs(
+                        playerGroup.labyrinthRelicIds);
+                    tempData.LabyrinthRelicMarkCounts = LabyrinthRelicTempData.Instance.CreateRelicMarkCountDictionary(
+                        playerGroup.labyrinthRelicIds);
+                    tempData.LabyrinthEnhanceParameter = LabyrinthEnhanceTempData.Instance.CreateBuffParameterDictionary(
+                        playerGroup.labyrinthEnhancedNodeIds);
+                    tempData.LabyrinthRelicPassiveParameter = LabyrinthRelicTempData.Instance.CreatePassiveParameterDictionary(
+                        playerGroup.labyrinthRelicIds,
+                        LabyrinthRelicTempData.Instance.CreateOwnedUnitList(playerGroup.labyrinthOwnedUnitsCount,
+                            playerGroup.labyrinthOwnedUnitRoleCounts, playerGroup.labyrinthOwnedUnitTalentCounts),
+                        playerGroup.labyrinthAlphaRupee);
+                }
+                AppendExtraEffectEnemies(tempData);
+
                 tempData.MPartsDataDic = mainManager.GuildBattleData.MPartsDataDic;
                 tempData.mParts = mainManager.GuildBattleData.mParts;
                 tempData.enemyList = tempData.guildEnemy.Select(x => x.CreateUnitData()).ToList();
                 tempData.UBExecTimeList = mainManager.GuildBattleData.UBExecTimeList;
                 tempData.SemanUBExecTimeList = mainManager.GuildBattleData.SemanUBExecTimeList;
+                tempData.SemanUBSequenceData = mainManager.GuildBattleData.SemanUBSequenceData;
+                tempData.useSequenceUB = mainManager.GuildBattleData.useSequenceUB;
                 tempData.isGuildBattle = true;
                 tempData.isGuildEnemyViolent = mainManager.GuildBattleData.SettingData.GetCurrentPlayerGroup().isViolent;
                 tempData.tryCount = mainManager.GuildBattleData.SettingData.UBTryingCount;
@@ -87,7 +396,7 @@ namespace Elements
                 tempData.randomData = tempData.SettingData.GetCurrentRandomData();
                 tempData.skipping = mainManager.GuildBattleData.skipping;
                 stopFrame = mainManager.GuildBattleData.stopFrame;
-                tempData.CreateAllUnitParameters(tempData.SettingData.GetCurrentPlayerGroup().useLogBarrierNew);
+                tempData.CreateAllUnitParameters(playerGroup.useLogBarrierNew);
             }
             else
             {
@@ -97,27 +406,31 @@ namespace Elements
             }
             unitCount.Clear();
             BattleManager.Instance.Init(this);
+            BattleManager.Instance.semanubmanager.Disable();
+
             if (mainManager.IsGuildBattle)
             {
                 if (IsSemanMode)
                 {
-                    BattleManager.Instance.semanubmanager.SetUbExec(tempData.SemanUBExecTimeList);
+                    BattleManager.Instance.semanubmanager.SetUbExec(tempData.SemanUBExecTimeList, tempData.useSequenceUB ? tempData.SemanUBSequenceData : null);
                     BattleManager.Instance.ubmanager.SetUbExec(null, tempData.tryCount);
                 }
                 else
                 {
-                    BattleManager.Instance.semanubmanager.SetUbExec(null);
+                    BattleManager.Instance.semanubmanager.SetUbExec(null, null, tempData.useSequenceUB);
                     BattleManager.Instance.ubmanager.SetUbExec(tempData.UBExecTimeList, tempData.tryCount);
                 }
             }
             else
             {
                 BattleManager.Instance.semanubmanager.Disable();
+                BattleManager.Instance.ubmanager.SetUbExec(null, 0);
             }
         }
-        
+
         public void ReStart(bool rebuild = true)
         {
+            isBattleFinish = false;
             if (rebuild)
             {
                 IsAutoMode = mainManager.isAutoMode;
@@ -127,12 +440,36 @@ namespace Elements
                 tempData.playerList = mainManager.PlayerDataForBattle;
                 if (mainManager.IsGuildBattle)
                 {
-                    tempData.guildEnemy = mainManager.GuildBattleData.enemyData;
+                    var playerGroup = mainManager.GuildBattleData.SettingData.GetCurrentPlayerGroup();
+                    tempData.guildEnemy = new List<EnemyData>(mainManager.GuildBattleData.enemyData);
+                    tempData.waveGroupId = playerGroup.waveGroupId;
+                    ConfigureLabyrinthContext(
+                        tempData,
+                        playerGroup.labyrinthQuestId,
+                        playerGroup.labyrinthDifficulty);
+                    if (tempData.IsLabyrinthBattle)
+                    {
+                        tempData.LabyrinthRelicBattleSkillSpecs = LabyrinthRelicTempData.Instance.CreateBattleSkillSpecs(
+                            playerGroup.labyrinthRelicIds);
+                        tempData.LabyrinthRelicMarkCounts = LabyrinthRelicTempData.Instance.CreateRelicMarkCountDictionary(
+                            playerGroup.labyrinthRelicIds);
+                        tempData.LabyrinthEnhanceParameter = LabyrinthEnhanceTempData.Instance.CreateBuffParameterDictionary(
+                            playerGroup.labyrinthEnhancedNodeIds);
+                        tempData.LabyrinthRelicPassiveParameter = LabyrinthRelicTempData.Instance.CreatePassiveParameterDictionary(
+                            playerGroup.labyrinthRelicIds,
+                            LabyrinthRelicTempData.Instance.CreateOwnedUnitList(playerGroup.labyrinthOwnedUnitsCount,
+                                playerGroup.labyrinthOwnedUnitRoleCounts, playerGroup.labyrinthOwnedUnitTalentCounts),
+                            playerGroup.labyrinthAlphaRupee);
+                    }
+                    AppendExtraEffectEnemies(tempData);
+
                     tempData.MPartsDataDic = mainManager.GuildBattleData.MPartsDataDic;
                     tempData.mParts = mainManager.GuildBattleData.mParts;
                     tempData.enemyList = tempData.guildEnemy.Select(x => x.CreateUnitData()).ToList();
                     tempData.UBExecTimeList = mainManager.GuildBattleData.UBExecTimeList;
                     tempData.SemanUBExecTimeList = mainManager.GuildBattleData.SemanUBExecTimeList;
+                    tempData.SemanUBSequenceData = mainManager.GuildBattleData.SemanUBSequenceData;
+                    tempData.useSequenceUB = mainManager.GuildBattleData.useSequenceUB;
                     tempData.isGuildBattle = true;
                     tempData.isGuildEnemyViolent = mainManager.GuildBattleData.SettingData.GetCurrentPlayerGroup().isViolent;
                     tempData.tryCount = mainManager.GuildBattleData.SettingData.UBTryingCount;
@@ -140,7 +477,7 @@ namespace Elements
                     tempData.randomData = tempData.SettingData.GetCurrentRandomData();
                     tempData.skipping = mainManager.GuildBattleData.skipping;
                     stopFrame = stopFrameText.text == "" ? -1 : int.Parse(stopFrameText.text);
-                    tempData.CreateAllUnitParameters(tempData.SettingData.GetCurrentPlayerGroup().useLogBarrierNew);
+                    tempData.CreateAllUnitParameters(playerGroup.useLogBarrierNew);
                 }
                 else
                 {
@@ -160,7 +497,9 @@ namespace Elements
             playerUnitCtrl.Clear();
             enemyUnitCtrl.Clear();
             playerUnitCtrlDic.Clear();
-            enemyUnitCtrlDic.Clear();
+
+            BattleStats.Reset();
+            // enemyUnitCtrlDic.Clear();
             allUnitCtrlDataDic.Clear();
             IsUnitCreated = false;
             finishCount = 0;
@@ -168,16 +507,302 @@ namespace Elements
             BattleHeaderController.Instance.ReStart();
             BattleUIManager.Instance.ReStart();
             staticBattleManager.Init(this);
+            BattleManager.Instance.semanubmanager.Disable();
+            if (!tempData.isGuildBattle)
+            {
+                BattleManager.Instance.ubmanager.SetUbExec(null, 0);
+                return;
+            }
             if (IsSemanMode)
             {
-                BattleManager.Instance.semanubmanager.SetUbExec(tempData.SemanUBExecTimeList);
+                BattleManager.Instance.semanubmanager.SetUbExec(tempData.SemanUBExecTimeList, tempData.useSequenceUB ? tempData.SemanUBSequenceData : null);
                 BattleManager.Instance.ubmanager.SetUbExec(null, tempData.tryCount);
             }
             else
             {
-                BattleManager.Instance.semanubmanager.SetUbExec(null);
+                BattleManager.Instance.semanubmanager.SetUbExec(null, null, tempData.useSequenceUB);
                 BattleManager.Instance.ubmanager.SetUbExec(tempData.UBExecTimeList, tempData.tryCount);
             }
+        }
+
+        // Start battle using parameters from server request, do not rely on MainManager
+        public void StartByServer(Elements.Battle.BattleSimulationRequest req)
+        {
+            if (req?.PlayerList == null || req.PlayerList.Count == 0)
+                throw new ArgumentException("战斗请求必须包含至少一名我方角色。", nameof(req));
+
+            BattleManager.Instance.semanubmanager.Disable();
+            stopFrame = -1;
+            isBattleFinish = false;
+            BattleStats.LogLevel = BattleStatistics.NormalizeLogLevel(req.CalcStats);
+            BattleStats.Reset();
+            BattleStats.ConfigureActionProgressSnapshots(req.ActionProgressFrames, req.BattleTime);
+            // Only use the minimal parameters provided by the HTTP request
+            IsAutoMode = req.IsAutoMode;
+            IsSetMode = req.IsSetMode;
+            IsSemanMode = req.IsSemanMode;
+            mainManager.SetArenaEnemyTeamEnhanceOverride(CreateEnemyTeamEnhanceConfiguration(req));
+
+            if (req.TalentSkillLevels is not null)
+            {
+                mainManager.TeamEnhanceData.SetTalentLevels(req.TalentSkillLevels);
+            }
+            if (RoleMasteryManager.Instance is not null)
+            {
+                RoleMasteryManager.Instance.SetRoleMastery(
+                    req.RoleMastery ?? new Dictionary<int, (int slotLevel, int enhanceLevel)>());
+                RoleMasteryManager.Instance.UpdateRoleMasteryData();
+            }
+            if (req.TalentSkillNodeLevels is not null)
+            {
+                var talentSkillLevels = TeamEnhanceParameter.ExpandTalentSkillLevels(
+                    req.TalentSkillNodeLevels,
+                    MainManager.Instance.TalentSkillNodeDic);
+                mainManager.TeamEnhanceData.UpdateTalentInfoData(
+                    talentSkillLevels,
+                    MainManager.Instance.TalentSkillNodeDic,
+                    TeamEnhanceParameter.DataType.TalentSkill);
+                GuildManager.Instance.SettingData.GetCurrentPlayerGroup().talentSkill =
+                    new Dictionary<int, int>(talentSkillLevels);
+
+                if (TalentSkillTreeManager.Instance is not null)
+                {
+                    TalentSkillTreeManager.Instance.SetSkillLevels(req.TalentSkillNodeLevels);
+                }
+            }
+
+            if (req.MasterSkillNodeLevels is not null)
+            {
+                var teamSkillLevels = TeamEnhanceParameter.ExpandTeamSkillLevels(
+                    req.MasterSkillNodeLevels,
+                    MainManager.Instance.TeamSkillNodeDic);
+                mainManager.TeamEnhanceData.UpdateTalentInfoData(
+                    teamSkillLevels,
+                    MainManager.Instance.TeamSkillNodeDic,
+                    TeamEnhanceParameter.DataType.TeamSkill);
+                GuildManager.Instance.SettingData.GetCurrentPlayerGroup().teamSkill =
+                    new Dictionary<int, int>(teamSkillLevels);
+
+                if (TeamSkillTreeManager.Instance is not null)
+                {
+                    TeamSkillTreeManager.Instance.SetSkillLevels(req.MasterSkillNodeLevels);
+                }
+            }
+
+            tempData = new TempData();
+
+            // Players: assume request provides PCRCaculator.UnitData list
+            tempData.playerList = req.PlayerList ?? new List<PCRCaculator.UnitData>();
+            tempData.isGuildBattle = req.IsGuildBattle;
+            tempData.waveGroupId = req.WaveGroupId;
+
+            tempData.playerList = tempData.playerList
+                .OrderBy(u => mainManager.UnitRarityDic[u.unitId].detailData.searchAreaWidth)
+                .ThenBy(u => u.unitId)
+                .ToList();
+
+            if (req.ToMaxUnitAttr)
+            {
+                foreach (var player in tempData.playerList)
+                {
+                    player.SetMax(battle_mode: req.IsGuildBattle ? GuildManager.Instance.IsGuildBossId(req.GuildEnemyList[0]) ? 0 : 1 : 2);
+                    player.SetMaxLove();
+                }
+            }
+
+            tempData.skipping = req.IsSkipping;
+
+            if (req.IsGuildBattle)
+            {
+                tempData.guildEnemy = new List<EnemyData>();
+                // GuildManager.Instance.setSelectedBossEnemyids(req.GuildEnemyList);
+                int enemyid_0 = req.GuildEnemyList.Count > 0 ? req.GuildEnemyList[0] : 0;
+                foreach (var selectedBossEnemyid in req.GuildEnemyList)
+                {
+                    EnemyData enemyData = GuildManager.Instance.GetEnemyDataByID(selectedBossEnemyid, boss_id: enemyid_0);
+                    if(GuildManager.Instance.EnemyMPartsDic.TryGetValue(enemyData.enemy_id,out var value))
+                    {
+                        tempData.mParts = value;
+                        tempData.MPartsDataDic = new Dictionary<int, EnemyData>();
+                        Action<int> action = a =>
+                        {
+                            if (a != 0)
+                            {
+                                tempData.MPartsDataDic.Add(a, GuildManager.Instance.GetEnemyDataByID(a, boss_id: enemyid_0));
+                            }
+                        };
+                        action(value.child_enemy_parameter_1);
+                        action(value.child_enemy_parameter_2);
+                        action(value.child_enemy_parameter_3);
+                        action(value.child_enemy_parameter_4);
+                        action(value.child_enemy_parameter_5);
+
+                    }
+                    tempData.guildEnemy.Add(enemyData);
+                }
+                ConfigureLabyrinthContext(tempData, req.LabyrinthQuestId, req.LabyrinthDifficulty);
+                if (tempData.IsLabyrinthBattle)
+                {
+                    tempData.LabyrinthEnhanceParameter = LabyrinthEnhanceTempData.Instance.CreateBuffParameterDictionary(
+                        req.LabyrinthEnhancedNodeIds);
+                    var labyrinthOwnedUnits = (req.LabyrinthOwnedUnitIds ?? new List<int>())
+                        .Where(unitId => unitId > 0)
+                        .Distinct()
+                        .Select(unitId => new PCRCaculator.UnitData { unitId = unitId })
+                        .ToList();
+                    if (labyrinthOwnedUnits.Count == 0)
+                        labyrinthOwnedUnits = tempData.playerList;
+                    tempData.LabyrinthRelicPassiveParameter = LabyrinthRelicTempData.Instance.CreatePassiveParameterDictionary(
+                        req.LabyrinthRelicIds,
+                        labyrinthOwnedUnits,
+                        req.LabyrinthAlphaRupee);
+                    tempData.LabyrinthRelicBattleSkillSpecs = LabyrinthRelicTempData.Instance.CreateBattleSkillSpecs(
+                        req.LabyrinthRelicIds);
+                    tempData.LabyrinthRelicMarkCounts = LabyrinthRelicTempData.Instance.CreateRelicMarkCountDictionary(
+                        req.LabyrinthRelicIds);
+                }
+                AppendExtraEffectEnemies(tempData);
+                tempData.enemyList = tempData.guildEnemy.Select(x => x.CreateUnitData()).ToList();
+                tempData.UBExecTimeList = req.UBExecTimeList;
+                tempData.SemanUBExecTimeList = req.SemanUBExecTimeList;
+                tempData.SemanUBSequenceData = req.SemanUBSequenceData;
+                tempData.useSequenceUB = req.UseSequenceUB;
+                // tempData.isGuildEnemyViolent = mainManager.GuildBattleData.SettingData.GetCurrentPlayerGroup().isViolent;
+                tempData.tryCount = 9999;
+                tempData.SettingData = new();
+                tempData.SettingData.limitTime = req.BattleTime;
+                tempData.CreateAllUnitParameters(GuildPlayerGroupData.LogBarrierType.FullBarrier);
+            }
+            else
+            {
+                // Non guild: directly use provided enemy list
+                tempData.enemyList = req.EnemyList ?? new List<PCRCaculator.UnitData>();
+
+                tempData.enemyList = tempData.enemyList
+                    .OrderBy(u => mainManager.UnitRarityDic[u.unitId].detailData.searchAreaWidth)
+                    .ThenBy(u => u.unitId)
+                    .ToList();
+
+                if (req.ToMaxUnitAttr)
+                {
+                    foreach (var enemy in tempData.enemyList)
+                    {
+                        enemy.SetMax(battle_mode: 2); // only in jjc
+                        enemy.SetMaxLove();
+                    }
+                }
+
+                tempData.CreateAllUnitParameters();
+            }
+
+            tempData.randomData = req.Settings;
+
+            foreach (Transform child in unitParent)
+            {
+                Destroy(child.gameObject);
+            }
+            foreach (Transform child in enemyParent)
+            {
+                Destroy(child.gameObject);
+            }
+            playerUnitCtrl.Clear();
+            enemyUnitCtrl.Clear();
+            playerUnitCtrlDic.Clear();
+            allUnitCtrlDataDic.Clear();
+            IsUnitCreated = false;
+            finishCount = 0;
+            unitCount.Clear();
+            BattleHeaderController.Instance.ReStart();
+            BattleUIManager.Instance.ReStart();
+            StageServerSetState(req.IsGuildBattle, req.IsSetMode, req.SetToggles);
+            staticBattleManager.Init(this);
+
+            if (req.IsGuildBattle)
+            {
+                if (req.IsSemanMode)
+                {
+                    BattleManager.Instance.semanubmanager.SetUbExec(tempData.SemanUBExecTimeList, tempData.useSequenceUB ? tempData.SemanUBSequenceData : null);
+                    BattleManager.Instance.ubmanager.SetUbExec(null, tempData.tryCount);
+                }
+                else
+                {
+                    if (tempData.useSequenceUB || BattleStats.NeedsAutoSemanTeacherTrace())
+                    {
+                        BattleManager.Instance.semanubmanager.SetUbExec(null, null, tempData.useSequenceUB);
+                    }
+                    else
+                    {
+                        // BattleManager.Instance.semanubmanager.SetUbExec(null);
+                        BattleManager.Instance.semanubmanager.Disable();
+                    }
+                    BattleManager.Instance.ubmanager.SetUbExec(tempData.UBExecTimeList, tempData.tryCount);
+                }
+            }
+            else
+            {
+                BattleManager.Instance.semanubmanager.Disable();
+                BattleManager.Instance.ubmanager.SetUbExec(null, 0);
+            }
+        }
+
+        private void StageServerSetState(
+            bool isGuildBattle,
+            bool isSetMode,
+            IReadOnlyList<bool> setToggles)
+        {
+            hasPendingServerSetState = isGuildBattle;
+            pendingServerAllSet = isGuildBattle && isSetMode;
+            pendingServerSetToggles = isGuildBattle && setToggles != null
+                ? setToggles.ToList()
+                : new List<bool>();
+        }
+
+        public void ApplyPendingServerSetState()
+        {
+            if (!hasPendingServerSetState)
+                return;
+
+            bool allSet = pendingServerAllSet;
+            var setToggles = pendingServerSetToggles;
+            hasPendingServerSetState = false;
+            pendingServerAllSet = false;
+            pendingServerSetToggles = new List<bool>();
+
+            if (playerUnitCtrl == null || playerUnitCtrl.Count == 0)
+                throw new InvalidOperationException("无法在玩家角色初始化前应用服务器SET状态。");
+
+            for (int i = 0; i < playerUnitCtrl.Count; i++)
+            {
+                playerUnitCtrl[i].pressing = allSet ||
+                    (i < setToggles.Count && setToggles[i]);
+            }
+        }
+
+        private static TeamEnhanceConfiguration CreateEnemyTeamEnhanceConfiguration(BattleSimulationRequest req)
+        {
+            if (req.EnemyTalentSkillLevels == null &&
+                req.EnemyTalentSkillNodeLevels == null &&
+                req.EnemyMasterSkillNodeLevels == null &&
+                req.EnemyRoleMastery == null)
+            {
+                return null;
+            }
+
+            return new TeamEnhanceConfiguration
+            {
+                talentLevel = req.EnemyTalentSkillLevels != null
+                    ? new Dictionary<int, int>(req.EnemyTalentSkillLevels)
+                    : new Dictionary<int, int>(),
+                talentSkill = req.EnemyTalentSkillNodeLevels != null
+                    ? new Dictionary<int, int>(req.EnemyTalentSkillNodeLevels)
+                    : new Dictionary<int, int>(),
+                teamSkill = req.EnemyMasterSkillNodeLevels != null
+                    ? new Dictionary<int, int>(req.EnemyMasterSkillNodeLevels)
+                    : new Dictionary<int, int>(),
+                roleMastery = req.EnemyRoleMastery != null
+                    ? new Dictionary<int, (int slotLevel, int enhanceLevel)>(req.EnemyRoleMastery)
+                    : new Dictionary<int, (int slotLevel, int enhanceLevel)>(),
+            };
         }
 
         public void Initialize()//由GameManager的init调用，生成己方战斗小人
@@ -201,12 +826,25 @@ namespace Elements
         {
             finishCount = 0;
             int idx = 0;
+            extraEffectEnemyUnitCtrl.Clear();
             if (tempData.isGuildBattle)
             {
                 foreach (var enemy in tempData.guildEnemy)
                 {
                     var unitData = enemy.CreateUnitData();
                     LoadCharacter(unitData, idx, false, action);
+                    idx++;
+                }
+
+                int ed = enemyUnitCtrl.Count - tempData.extra_effect_cnt;
+                for (int i = enemyUnitCtrl.Count - 1; i >= ed; i--)
+                {
+                    var hiddenEnemy = enemyUnitCtrl[i];
+                    hiddenEnemy.UnitName = hiddenEnemy.enemyId == tempData.LabyrinthRelicSkillEnemyId
+                        ? "遗物效果"
+                        : $"环境Buff{extraEffectEnemyUnitCtrl.Count + 1}";
+                    extraEffectEnemyUnitCtrl.Add(hiddenEnemy);
+                    enemyUnitCtrl.RemoveAt(i);
                 }
             }
             else
@@ -229,6 +867,28 @@ namespace Elements
                 StartCoroutine(LoadCharacterPrefab(unitData, idx, isPlayer, action));
             }
         }
+
+        /// <summary>
+        /// Only arena battles may replace the opponent's enhancement configuration.
+        /// All other battle types retain the previous shared-configuration behavior.
+        /// </summary>
+        public TeamEnhanceParameter EnemyTeamEnhanceForCurrentBattle
+        {
+            get
+            {
+                if (tempData?.isGuildBattle != false)
+                    return null;
+
+                var category = BattleManager.Instance?.BattleCategory;
+                bool isArena = category == eBattleCategory.ARENA ||
+                               category == eBattleCategory.ARENA_REPLAY ||
+                               category == eBattleCategory.GRAND_ARENA ||
+                               category == eBattleCategory.GRAND_ARENA_REPLAY;
+                return isArena
+                    ? MainManager.Instance.ArenaEnemyTeamEnhanceData ?? MainManager.Instance.TeamEnhanceData
+                    : MainManager.Instance.TeamEnhanceData;
+            }
+        }
         public void TryingExecUB(int playerIdx)
         {
             if (playerIdx < playerUnitCtrl.Count)
@@ -241,14 +901,13 @@ namespace Elements
             BattleUIManager.Instance.SetUI_2(this);
             if (tempData.isGuildBattle && GuildCalculator.Instance != null)
             {
-                GuildCalculator.Instance.Initialize(playerUnitCtrl.ToList(), enemyUnitCtrl[0]);
-                BattleManager.Instance.semanubmanager.SetUnitCallBack(playerUnitCtrl.ToList(), enemyUnitCtrl[0]);
+                GuildCalculator.Instance.Initialize(playerUnitCtrl.ToList(), enemyUnitCtrl.ToList());
             }
-
             if (tempData.isGuildBattle)
                 SetBattleSpeed(tempData.SettingData.calSpeed);
             else
-                SetBattleSpeed(1);
+                SetBattleSpeed(GuildManager.StaticsettingData.calSpeed);
+            BattleUIManager.Instance.SetTalentBonus();
         }
         public static void SetSummonUI(UnitCtrl summon)
         {
@@ -260,7 +919,9 @@ namespace Elements
         }
         public void SetTimeCount(float LastTimeFloat)
         {
+#if !REDUCE_ANALYSE
             BattleUIManager.Instance.UpdateTimeCount(LastTimeFloat);
+#endif
         }
         public void SetBattleSpeed(float speed)
         {
@@ -283,21 +944,35 @@ namespace Elements
             //dataAsset = Resources.Load<SkeletonDataAsset>("Unit/" + unitid + "/" + unitid + "_SkeletonData");
             //if(dataAsset == null)
             //{
-            int skinID = UnitUtility.GetSkinId(unitid, 3 /* force use 3x skin */);
+            int skinID = UnitUtility.GetSkinId(data.PrefabId, data.rarity /* force use 3x skin */);
             int unitid2 = unitid, prefabOverride = -1;
             string skin = null, p0 = null;
-            
+
+            // Temporary fix: this labyrinth enemy reuses the 261000 Spine assets,
+            // whose animation names are also prefixed with 261000 rather than its unit id.
+            if (!isplayer && unitid == 261001 && data.PrefabId == 261000)
+            {
+                unitid2 = data.PrefabId;
+            }
+
             if (unitid == 105701 && data.rarity == 6)
             {
                 skinID = 170361;
                 unitid2 = 170301;
             }
-
-            if (prefab != 0)
+            if (unitid > 300000 && unitid < 400000)
             {
-                prefabOverride = UnitUtility.GetSkinId(prefab, 3);
+                skinID = ABExTool.GetPrefabId(unitid);
             }
-            
+            if (unitid > 600000 && unitid < 700000)
+            {
+                unitid2 = data.PrefabId;
+            }
+            // if (prefab != 0)
+            // {
+            //     prefabOverride = UnitUtility.GetSkinId(prefab, 3);
+            // }
+
             var dataAsset = SpineCreator.Instance.Createskeletondata(skinID, SPINE_SCALE, true, prefabOverride: prefabOverride);
             //}
             if(dataAsset == null)
@@ -310,7 +985,11 @@ namespace Elements
             //Elements.BattleUnitBaseSpineController sa = SkeletonAnimation.NewSpineGameObject<Elements.BattleUnitBaseSpineController>(dataAsset);
             //sa.gameObject.name = unitid.ToString();
             battleSpineController.Initialize(false);
-            UnitCtrl unitCtrl = isplayer ? playerUnitCtrlDic[unitid] : enemyUnitCtrlDic[unitid];
+            UnitCtrl unitCtrl = isplayer ? playerUnitCtrlDic[unitid] : enemyUnitCtrl[idx];
+            UnitParameter unitParameter = isplayer ? tempData.PlayerParameters[idx] : tempData.EnemyParameters[idx];
+            unitCtrl.IsShadow = !isplayer &&
+                ((UnitUtility.IsPersonUnit(unitParameter.MasterData.UnitId) && !staticBattleManager.IsDefenceReplayMode) ||
+                 unitParameter.MasterData.VisualChangeFlag == 1);
             //unitCtrl.IsOther = !isplayer;
             unitCtrl.unitData = data;
             battleSpineController.gameObject.transform.SetParent(unitCtrl.transform.TargetTransform, false);
@@ -319,12 +998,12 @@ namespace Elements
             SpineResourceInfo info = ResourceDefineSpine.GetResource(eSpineType.SD_NORMAL_BOUND);
             SpineResourceSet resourceSet = new SpineResourceSet(info, unitid2, 0, 0);
             resourceSet.Skelton = dataAsset;
-            
+
             battleSpineController.Create(resourceSet);
 
             unitCtrl.UnitSpineCtrl = battleSpineController;
             battleSpineController.Owner = unitCtrl;
-            
+
             unitCtrl.CenterBone = battleSpineController.skeleton.FindBone("Center");
             unitCtrl.StateBone = battleSpineController.skeleton.FindBone("State");
             battleSpineController.SetAnimeEventDelegateForBattle(() => { battleSpineController.IsStopState = true; });
@@ -333,8 +1012,15 @@ namespace Elements
             unitCtrl.transform.localPosition = new Vector3(-1400f, staticBattleManager.GetRespawnPos(respawnPos), 0);
             //battleProcessor.AddUnitSkillUseCount(ref unitCtrl.SkillUseCount, pPararm.MasterData.PrefabId);
             PCRCaculator.UnitData unitData = isplayer ? tempData.playerList[idx] : tempData.enemyList[idx];
-            UnitParameter unitParameter = isplayer ? tempData.PlayerParameters[idx] : tempData.EnemyParameters[idx];
-            unitCtrl.Initialize(unitParameter,unitData ,false, true);
+
+            unitCtrl.Initialize(
+                unitParameter,
+                unitData,
+                isplayer ? MainManager.Instance.TeamEnhanceData : EnemyTeamEnhanceForCurrentBattle,
+                false,
+                true,
+                labyrinthEnhanceParameter: isplayer ? tempData.LabyrinthEnhanceParameter : null,
+                labyrinthRelicPassiveParameter: isplayer ? tempData.LabyrinthRelicPassiveParameter : null); // TODO hush add _teamEnhanceParameter
             unitCtrl.BattleStartProcess(respawnPos);
             //callBack.Call<UnitCtrl>(unitCtrl);
             //if (!IsAutoMode && isplayer)
@@ -343,7 +1029,7 @@ namespace Elements
             //}
 
         }
-        private IEnumerator LoadCharacterPrefab(PCRCaculator.UnitData data,int idx,bool isplayer,Action finishAction )
+        private IEnumerator LoadCharacterPrefab(PCRCaculator.UnitData data,int idx,bool isplayer,Action finishAction)
         {
             //yield return new WaitForSeconds(5f);
             int unitid = data.unitId;
@@ -370,7 +1056,7 @@ namespace Elements
                         else
                         {
                             enemyUnitCtrl.Add(unitCtrl);
-                            enemyUnitCtrlDic.Add(unitid, unitCtrl);
+                            // enemyUnitCtrlDic.Add(unitid, unitCtrl);
                         }
                         CreateUnitSpine(data,idx, isplayer, BattleDefine.GetUnitRespawnPos(idx, !isplayer), null);
                     }
@@ -390,7 +1076,7 @@ namespace Elements
             var unitId = data.unitId;
             bool useSkillEffects = false;
 
-            
+
             //if (!ignoreEffects)
             //{
             //    useSkillEffects = LoadSkillEffectPrefabs(unitid);
@@ -399,15 +1085,18 @@ namespace Elements
             GameObject prefab = ABExTool.LoadUnitPrefab(prefabId);
             GameObject b;
             if (prefab != null)
-                b = Instantiate(ABExTool.LoadUnitPrefab(prefabId));
+                b = Instantiate(prefab);
             else
             {
                 b = Instantiate(battleUnitPrefab);
             }
             b.transform.SetParent(isplayer?unitParent:enemyParent);
             b.name = "rotate_center";
-
             UnitCtrl unitCtrl = b.GetComponent<UnitCtrl>();
+
+#if !UNITY_5_3_OR_NEWER
+            unitCtrl.Awake();
+#endif
             //gameObject.name = "rotate_center";
             // ISSUE: reference to a compiler-generated field
             unitCtrl.RotateCenter = b.transform;
@@ -420,11 +1109,14 @@ namespace Elements
             else
             {
                 enemyUnitCtrl.Add(unitCtrl);
-                enemyUnitCtrlDic.Add(unitId, unitCtrl);
+                // if (!enemyUnitCtrlDic.ContainsKey(unitId))
+                    // enemyUnitCtrlDic.Add(unitId, unitCtrl);
+                // else
+                    // Debug.LogWarning($"敌人单位ID重复添加：{unitId} 可能是环境buff");
             }
             if (tempData.isGuildBattle && !isplayer)
             {
-                unitCtrl.UnitName = tempData.guildEnemy.FirstOrDefault(e => e.unit_id == unitCtrl.UnitId)?.name ??
+                unitCtrl.UnitName = tempData.guildEnemy.FirstOrDefault(e => e.enemy_id == unitCtrl.enemyId)?.name ??
                                     "BOSS";
             }
             else
@@ -454,24 +1146,30 @@ namespace Elements
         public UnitCtrl LoadSummonPrefabImmediately(SummonData summonData)
         {
             int unitid = summonData.SummonId;
-            if (unitid >= 999999)
-                unitid = GuildManager.EnemyDataDic[unitid].unit_id;
-            var a = ABExTool.LoadUnitPrefab(unitid);
+            int prefab = ABExTool.GetPrefabId(unitid);
+            if (unitid >= 999999 && MainManager.Instance.TryGetEnemyParameter(unitid, out var summonEnemyData))
+            {
+                unitid = summonEnemyData.unit_id;
+            }
+            var a = ABExTool.LoadUnitPrefab(prefab);
             if (a == null)
             {
-                unitid = unitid / 100 * 100;
-                GuildManager.EnemyDataDic[summonData.SummonId].unit_id = unitid;
-                a = ABExTool.LoadUnitPrefab(unitid);
+                throw new InvalidOperationException(
+                    $"召唤物预制体丢失：summonId={summonData.SummonId}, unitId={unitid}, prefabId={prefab}");
             }
             GameObject b = Instantiate(a);
             b.transform.SetParent(unitParent);
             b.name = unitid + "(clone)";
             UnitCtrl unitCtrl = b.GetComponent<UnitCtrl>();
+#if !UNITY_5_3_OR_NEWER
+            unitCtrl.Awake();
+#endif
             unitCount.TryGetValue(unitid, out var val);
             unitCount[unitid] = val + 1;
             unitCtrl.UnitName = mainManager.GetUnitNickName(unitid) + $"[召唤物{val+1}]";
             unitCtrl.UnitName = ("<color=#C080FF>") + unitCtrl.UnitName + "</color>";
             unitCtrl.UnitNameEx = unitCtrl.UnitName;
+            unitCtrl.unitData.PrefabId = prefab;
             var actionController = b.GetComponent<UnitActionController>();
             actionController.LoadActionControllerData(unitid);
             bool useSkillEffects = false;
@@ -485,10 +1183,7 @@ namespace Elements
         public static void CreateSummonSpine(SummonData summonData,UnitCtrl summonUnitCtrl, GameObject exitObj,
           Action<BattleSpineController> _callback = null)
         {
-            int unitid = summonData.SummonId;
-            if (unitid >= 999999)
-                unitid = GuildManager.EnemyDataDic[unitid].unit_id;
-            int prefabID = ABExTool.GetPrefabId(unitid);
+            int prefabID = ABExTool.GetPrefabId(summonData.SummonId);
             //SkeletonDataAsset dataAsset = ScriptableObject.CreateInstance<SkeletonDataAsset>();
             //dataAsset = Resources.Load<SkeletonDataAsset>("Unit/" + prefabID + "/" + prefabID + "_SkeletonData");
             //if (dataAsset == null)
@@ -502,11 +1197,15 @@ namespace Elements
             SpineResourceSet resourceSet = new SpineResourceSet(info, prefabID, 0, 0);
             resourceSet.Skelton = dataAsset;
             battleSpineController.Create(resourceSet);
+#if UNITY_5_3_OR_NEWER
             if (!BattleManager.Instance.skipping)
                 SetSummonUI(summonUnitCtrl);
+#endif
             _callback?.Invoke(battleSpineController);
+#if UNITY_5_3_OR_NEWER
             if (!BattleManager.Instance.skipping)
                 GuildCalculator.Instance.AddSummonUnit(summonUnitCtrl);
+#endif
 
         }
         public static void CreateModeChangeSpine(eSpineType _spineType,
@@ -642,6 +1341,8 @@ namespace Elements
             }
 
         }*/
+
+        public bool isBattleFinish = false;
         public void OnBattleFinished(int result)//1-lose,2-timeover
         {
             if (IsGAUbMode)
@@ -663,8 +1364,11 @@ namespace Elements
             }
             else if (tempData.isGuildBattle)
             {
+#if UNITY_5_3_OR_NEWER
                 GuildCalculator.Instance.OnBattleFinished(result, BattleHeaderController.CurrentFrameCount);
+#endif
             }
+            isBattleFinish = true;
         }
         private IEnumerator BackToTitle()
         {
@@ -678,34 +1382,77 @@ namespace Elements
         public static Transform Transform => MyGameCtrl.Instance.effectParent;
 
     }
+
+    public enum ExtraEffectEnemySource
+    {
+        ExtraEffectData,
+        LabyrinthDifficulty
+    }
+
+    public sealed class ExtraEffectEnemySlot
+    {
+        public int EnemyId { get; }
+        public int ExecTiming { get; }
+        public ExtraEffectEnemySource Source { get; }
+        public int SourceId { get; }
+
+        public ExtraEffectEnemySlot(
+            int enemyId,
+            int execTiming,
+            ExtraEffectEnemySource source,
+            int sourceId)
+        {
+            EnemyId = enemyId;
+            ExecTiming = execTiming;
+            Source = source;
+            SourceId = sourceId;
+        }
+    }
+
     public class TempData
     {
         public List<List<UnitParameter>> AllUnitParameters;
         public List<UnitParameter> PlayerParameters;
         public List<UnitParameter> EnemyParameters;
         public List<List<int>> SemanUBExecTimeList;
+        public List<int> SemanUBSequenceData;
         public List<List<float>> UBExecTimeList;
         public int tryCount = 30;
         public bool isGuildBattle;
         public bool isGuildEnemyViolent;
+        public bool useSequenceUB;
         public List<PCRCaculator.UnitData> playerList;
         public List<PCRCaculator.UnitData> enemyList;
         public List<EnemyData> guildEnemy;
+        public int extra_effect_cnt = 0;
+        public List<ExtraEffectEnemySlot> ExtraEffectEnemySlots = new List<ExtraEffectEnemySlot>();
         public Dictionary<int, EnemyData> MPartsDataDic;
         public MasterEnemyMParts.EnemyMParts mParts;
         //public bool UseFixedRandomSeed;
         //public int RandomSeed;
         public GuildSettingData SettingData;
+        public GuildPlayerGroupData.LogBarrierType useLogBarrier = GuildPlayerGroupData.LogBarrierType.NoBarrier;
         public Dictionary<int, BaseData> playerUnitBaseDataDic;
         public GuildRandomData randomData;
         public bool skipping;
+        public int waveGroupId;
+        public bool IsLabyrinthBattle;
+        public int LabyrinthQuestId;
+        public int LabyrinthDifficulty;
+        public int LabyrinthExtraEffectContentType;
+        public IReadOnlyDictionary<eParamType, long> LabyrinthEnhanceParameter;
+        public IReadOnlyDictionary<eParamType, long> LabyrinthRelicPassiveParameter;
+        public IReadOnlyList<LabyrinthRelicBattleSkillSpec> LabyrinthRelicBattleSkillSpecs = Array.Empty<LabyrinthRelicBattleSkillSpec>();
+        public IReadOnlyDictionary<int, int> LabyrinthRelicMarkCounts = new Dictionary<int, int>();
+        public int LabyrinthRelicSkillEnemyId;
 
         public void CreateAllUnitParameters(GuildPlayerGroupData.LogBarrierType useLogBarrier = GuildPlayerGroupData.LogBarrierType.NoBarrier)
         {
+            this.useLogBarrier = useLogBarrier;
             AllUnitParameters = new List<List<UnitParameter>>();
             PlayerParameters = new List<UnitParameter>();
             EnemyParameters = new List<UnitParameter>();
-            foreach(PCRCaculator.UnitData unitData in playerList)
+            foreach (PCRCaculator.UnitData unitData in playerList)
             {
                 UnitParameter parameter = CreateUnitParameter(unitData);
                 PlayerParameters.Add(parameter);
@@ -722,7 +1469,7 @@ namespace Elements
             {
                 foreach (var enemy in guildEnemy)
                 {
-                    UnitParameter parameter = CreateUnitParameter(enemy,useLogBarrier);
+                    UnitParameter parameter = CreateUnitParameter(enemy, useLogBarrier);
                     EnemyParameters.Add(parameter);
                 }
             }
@@ -736,18 +1483,43 @@ namespace Elements
             //int[] skillList = rarityData.GetFullSkillList();
             UnitSkillData skillData = rarityData.skillData;
             int[] skillLvEv = unitData.GetEvlotionSkillLv();
+            int[] skillLvEv2 = unitData.GetRevlotionSkillLv();
             UnitDetailData detailData = rarityData.detailData;
-            return new UnitParameter(
-                new UnitData(unitData.unitId, new DateTime(), 1, unitData.rarity, unitData.rarity, unitData.level, 0, ePromotionLevel.Bronze,
-                    new List<SkillLevelInfo> { new SkillLevelInfo(skillData.UB, unitData.skillLevel[0], 0), new SkillLevelInfo(skillData.UB_ev, skillLvEv[0], 0) },
-                    new List<SkillLevelInfo> { 
-                        new SkillLevelInfo(skillData.skill_1, unitData.rank < 2 ? 0 : unitData.skillLevel[1], 0), 
-                        new SkillLevelInfo(skillData.skill_2, unitData.rank < 4 ? 0 : unitData.skillLevel[2], 0) ,
-                        new SkillLevelInfo(skillData.skill_1_ev, skillLvEv[1], 0), 
-                        new SkillLevelInfo(skillData.skill_2_ev, skillLvEv[2], 0)
+            var uniqueData = new UnitData(
+                    unitData.unitId,
+                    new DateTime(),
+                    1,
+                    unitData.rarity,
+                    unitData.rarity,
+                    unitData.level,
+                    0,
+                    ePromotionLevel.Bronze,
+                    new List<SkillLevelInfo> {
+                        new SkillLevelInfo(skillData.UB, unitData.skillLevel[0], 0),
+                        new SkillLevelInfo(skillData.UB_ev, skillLvEv[0], 0)
                     },
-                    new List<SkillLevelInfo> { new SkillLevelInfo(skillData.EXskill, unitData.rank < 7 ? 0 : unitData.skillLevel[3], 0) },
-                    new List<SkillLevelInfo>(), 0),
+                    new List<SkillLevelInfo> {
+                        new SkillLevelInfo(skillData.skill_1, unitData.rank < 2 ? 0 : unitData.skillLevel[1], 0),
+                        new SkillLevelInfo(skillData.skill_2, unitData.rank < 4 ? 0 : unitData.skillLevel[2], 0) ,
+                        new SkillLevelInfo(skillData.skill_1_ev, skillLvEv[1], 0),
+                        new SkillLevelInfo(skillData.skill_2_ev, skillLvEv[2], 0),
+                        new SkillLevelInfo(skillData.skill_1_rev, skillLvEv2[1], 0),
+                        new SkillLevelInfo(skillData.skill_2_rev, skillLvEv2[2], 0)
+                    },
+                    new List<SkillLevelInfo> {
+                        new SkillLevelInfo(skillData.EXskill, unitData.rank < 7 ? 0 : unitData.skillLevel[3], 0)
+                    },
+                    new List<SkillLevelInfo>(), 0);
+            int connectRankLimit = unitData.connectRankLimit > 0
+                ? unitData.connectRankLimit
+                : ConnectRankTempData.Instance.GetDefaultConnectRankLimit(); // TODO may be 15 always
+            uniqueData.ConnectRankLimit = connectRankLimit;
+            uniqueData.ConnectRank = connectRankLimit > 0
+                ? Math.Min(Math.Max(0, unitData.connectRank), connectRankLimit)
+                : Math.Max(0, unitData.connectRank);
+
+            return new UnitParameter(
+                uniqueData,
                 new UnitDataForView(),
                 new MasterUnitData.UnitData(unitData.unitId, detailData.name, "?", unitData.unitId, 0, detailData.minrarity, detailData.motionType, detailData.seType,
                 detailData.moveSpeed, detailData.searchAreaWidth, detailData.atkType, detailData.normalAtkCastTime, 0, 0, 0, 0, detailData.guildId),
@@ -775,44 +1547,101 @@ namespace Elements
                     sp_skill_4: skillData.SPskill_4,
                     sp_skill_5: skillData.SPskill_5,
                     sp_skill_evolution_1:skillData.SPskill_1_ev,
+                    sp_skill_revolution_1: skillData.SPskill_1_rev,
                     sp_skill_evolution_2:skillData.SPskill_2_ev,
-                union_burst_evolution: skillData.UB_ev,
-                main_skill_evolution_1: skillData.skill_1_ev,
-                main_skill_evolution_2: skillData.skill_2_ev,
-                ex_skill_evolution_1: skillData.EXskill_ev,
-                sp_union_burst:skillData.SPUB)
+                    sp_skill_revolution_2: skillData.SPskill_2_rev,
+                    union_burst_evolution: skillData.UB_ev,
+                    main_skill_evolution_1: skillData.skill_1_ev,
+                    main_skill_revolution_1: skillData.skill_1_rev,
+                    main_skill_evolution_2: skillData.skill_2_ev,
+                    main_skill_revolution_2: skillData.skill_2_rev,
+                    ex_skill_evolution_1: skillData.EXskill_ev,
+                    sp_union_burst:skillData.SPUB)
 
                 ) ;
         }
         public static UnitParameter CreateUnitParameter(EnemyData enemyData, GuildPlayerGroupData.LogBarrierType useLogBarrier)
         {
             List<SkillLevelInfo> mainSkillLevelInfo = new List<SkillLevelInfo>();
+            List<SkillLevelInfo> exSkillLevelInfo = new List<SkillLevelInfo>();
             for(int i = 0; i < enemyData.main_skill_lvs.Count; i++)
             {
                 mainSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.MainSkills[i], enemyData.main_skill_lvs[i], 0));
             }
+            mainSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.raw_data.main_skill_evolution_1, enemyData.unique_equipment_flag_1 >= 1 ? enemyData.main_skill_lvs[0] : 0, 0));
+
+            mainSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.raw_data.main_skill_evolution_2, enemyData.unique_equipment_flag_1 >= 2 ? enemyData.main_skill_lvs[1] : 0, 0));
+
+            exSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.raw_data.ex_skill_1, enemyData.ex_skill_lvs[0], 0));
+            exSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.raw_data.ex_skill_2, enemyData.ex_skill_lvs[1], 0));
+            exSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.raw_data.ex_skill_3, enemyData.ex_skill_lvs[2], 0));
+            exSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.raw_data.ex_skill_4, enemyData.ex_skill_lvs[3], 0));
+            exSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.raw_data.ex_skill_5, enemyData.ex_skill_lvs[4], 0));
+
+            exSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.raw_data.ex_skill_evolution_1, enemyData.ex_skill_lvs[0], 0));
+            exSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.raw_data.ex_skill_evolution_2, enemyData.ex_skill_lvs[1], 0));
+            exSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.raw_data.ex_skill_evolution_3, enemyData.ex_skill_lvs[2], 0));
+            exSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.raw_data.ex_skill_evolution_4, enemyData.ex_skill_lvs[3], 0));
+            exSkillLevelInfo.Add(new SkillLevelInfo(enemyData.skillData.raw_data.ex_skill_evolution_5, enemyData.ex_skill_lvs[4], 0));
+
             return new UnitParameter(
-                new UnitData(enemyData.unit_id, new DateTime(), 1, enemyData.rarity, enemyData.rarity, enemyData.level, 0, ePromotionLevel.Bronze,
-                    new List<SkillLevelInfo> { new SkillLevelInfo(enemyData.skillData.UB, enemyData.union_burst_level, 0) },
-                     mainSkillLevelInfo,       
-                     new List<SkillLevelInfo>(),
+                new UnitData(
+                    enemyData.unit_id,
+                    new DateTime(),
+                    1,
+                    enemyData.rarity,
+                    enemyData.rarity,
+                    enemyData.level,
+                    0,
+                    ePromotionLevel.Bronze,
+                    new List<SkillLevelInfo> {
+                        new SkillLevelInfo(enemyData.skillData.UB, enemyData.union_burst_level, 0),
+                        new SkillLevelInfo(enemyData.skillData.raw_data.union_burst_evolution, enemyData.union_burst_level, 0)
+                    },
+                    mainSkillLevelInfo,
+                    exSkillLevelInfo,
                     new List<SkillLevelInfo>(),
-                    enemyData.resist_status_id),
+                    enemyData.resist_status_id
+                ),
                 new UnitDataForView(),
                 new MasterUnitData.UnitData(enemyData.unit_id, enemyData.detailData.unit_name, "?", enemyData.detailData.unit_id, 0, 1, enemyData.detailData.motion_type, enemyData.detailData.se_type,
-                enemyData.detailData.move_speed, enemyData.detailData.search_area_width, enemyData.detailData.atk_type, enemyData.detailData.normal_atk_cast_time),
-                new MasterUnitSkillData.UnitSkillData(unit_id: enemyData.unit_id, union_burst: enemyData.skillData.UB,
-                main_skill_1: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[0],useLogBarrier),
-                main_skill_2: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[1], useLogBarrier),
-                main_skill_3: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[2], useLogBarrier),
-                main_skill_4: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[3], useLogBarrier),
-                main_skill_5: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[4], useLogBarrier),
-                main_skill_6: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[5], useLogBarrier),
-                main_skill_7: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[6], useLogBarrier),
-                main_skill_8: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[7], useLogBarrier),
-                main_skill_9: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[8], useLogBarrier),
-                main_skill_10: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[9], useLogBarrier)
-                ),enemyData);
+                enemyData.detailData.move_speed, enemyData.detailData.search_area_width, enemyData.detailData.atk_type, enemyData.detailData.normal_atk_cast_time,
+                VisualChangeFlag: enemyData.detailData.visual_change_flag),
+                new MasterUnitSkillData.UnitSkillData(
+                    unit_id: enemyData.unit_id,
+                    union_burst: enemyData.skillData.UB,
+                    main_skill_1: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[0], useLogBarrier),
+                    main_skill_2: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[1], useLogBarrier),
+                    main_skill_3: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[2], useLogBarrier),
+                    main_skill_4: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[3], useLogBarrier),
+                    main_skill_5: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[4], useLogBarrier),
+                    main_skill_6: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[5], useLogBarrier),
+                    main_skill_7: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[6], useLogBarrier),
+                    main_skill_8: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[7], useLogBarrier),
+                    main_skill_9: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[8], useLogBarrier),
+                    main_skill_10: JudgeAndSetSkillByID(enemyData.skillData.MainSkills[9], useLogBarrier),
+                    ex_skill_1: enemyData.skillData.raw_data.ex_skill_1,
+                    ex_skill_2: enemyData.skillData.raw_data.ex_skill_2,
+                    ex_skill_3: enemyData.skillData.raw_data.ex_skill_3,
+                    ex_skill_4: enemyData.skillData.raw_data.ex_skill_4,
+                    ex_skill_5: enemyData.skillData.raw_data.ex_skill_5,
+                    sp_skill_1: enemyData.skillData.raw_data.sp_skill_1,
+                    sp_skill_2: enemyData.skillData.raw_data.sp_skill_2,
+                    sp_skill_3: enemyData.skillData.raw_data.sp_skill_3,
+                    sp_skill_4: enemyData.skillData.raw_data.sp_skill_4,
+                    sp_skill_5: enemyData.skillData.raw_data.sp_skill_5,
+                    sp_skill_evolution_1: enemyData.skillData.raw_data.sp_skill_evolution_1,
+                    sp_skill_revolution_1: enemyData.skillData.raw_data.sp_skill_revolution_1,
+                    sp_skill_evolution_2: enemyData.skillData.raw_data.sp_skill_evolution_2,
+                    sp_skill_revolution_2: enemyData.skillData.raw_data.sp_skill_revolution_2,
+                    union_burst_evolution: enemyData.skillData.raw_data.union_burst_evolution,
+                    main_skill_evolution_1: enemyData.skillData.raw_data.main_skill_evolution_1,
+                    main_skill_revolution_1: enemyData.skillData.raw_data.main_skill_revolution_1,
+                    main_skill_evolution_2: enemyData.skillData.raw_data.main_skill_evolution_2,
+                    main_skill_revolution_2: enemyData.skillData.raw_data.main_skill_revolution_2,
+                    ex_skill_evolution_1: enemyData.skillData.raw_data.ex_skill_evolution_1,
+                    sp_union_burst: enemyData.skillData.raw_data.sp_union_burst)
+                , enemyData);
         }
         private static int JudgeAndSetSkillByID(int skillid, GuildPlayerGroupData.LogBarrierType enableLogBarrier)
         {

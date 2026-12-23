@@ -1,14 +1,16 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Elements;
 using Elements.Battle;
 using Newtonsoft.Json;
 using PCRCaculator.Update;
+using PCRCaculator.SQL;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -19,6 +21,9 @@ namespace PCRCaculator.Guild
 {
     public class GuildManager : MonoBehaviour
     {
+#if ENABLE_THREADING
+        [ThreadStatic]
+#endif
         public static GuildManager Instance;
         //public TextAsset enemyDataDicTxt;
         public List<CharacterPageButton> charactersUI;
@@ -26,6 +31,8 @@ namespace PCRCaculator.Guild
         public Toggle AutoModeToggle;
         public Toggle SetModeToggle;
         public Toggle SemanModeToggle;
+        public Toggle SequenceUBToggle;
+        public InputField SequenceUBInput;
         public List<UBTime> UnitUBTimes;
         public Text UBTimeEditButtonText;
         public List<Toggle> characterGroupToggles;
@@ -33,7 +40,7 @@ namespace PCRCaculator.Guild
         public Text characterGroupPageText;
         public List<Text> timeLineTexts;
 
-    public GameObject characterDetailPage;
+        public GameObject characterDetailPage;
         public GameObject characterDetailPageChild;
         public CharacterPageButton characterDetailButton;
         public Action execTimeButtonAction;
@@ -41,11 +48,16 @@ namespace PCRCaculator.Guild
         public Text characterDetailTPR;
 
         public Image bossPicture;
-        public List<Text> bossDetailTexts;
 
         public List<Dropdown> dropdowns_ChooseBoss;
-        public Image bossImage_ChooseBoss;
+        public List<Dropdown> dropdowns_ChooseTalentQuestBoss;
+        public List<Dropdown> dropdowns_ChooseAbyssBoss;
+        public List<Dropdown> dropdowns_ChooseSecretDungeonBoss;
+        public List<Dropdown> dropdowns_ChooseMirageBoss;
+        public List<Dropdown> dropdowns_ChooseLabyrinthBoss;
+        public List<Image> bossImage_ChooseBoss;
         public List<Toggle> toggles_ChooseBoss;
+        public Toggle usePlayerSettingHP;
         public InputField currentHPinput;
         public List<Toggle> toggles_ChooseType;
         public Text show_text;
@@ -58,6 +70,8 @@ namespace PCRCaculator.Guild
         public List<Slider> SettingSliders;
         public List<Text> SettingTexts;
         public List<Toggle> SettingToggles;
+        public List<Toggle> SemanSkillToggles;
+        public List<Toggle> SemanUBToggles;
         public List<InputField> SettingInputs;
 
         public List<Text> calSettingTexts;
@@ -80,10 +94,11 @@ namespace PCRCaculator.Guild
         public GameObject autoCalculatePagePrefab;
 
         //private List<AddedPlayerData> addedPlayerDatas;
-        private static Dictionary<int, EnemyData> enemyDataDic;
         //private Dictionary<int, MasterEnemyMParts.EnemyMParts> enemyMPartsDic = new Dictionary<int, MasterEnemyMParts.EnemyMParts>();
         public GuildSettingData SettingData => StaticsettingData;
-
+#if ENABLE_THREADING
+        [ThreadStatic]
+#endif
         private static GuildSettingData staticsettingData;
         public static GuildSettingData StaticsettingData
         {
@@ -97,12 +112,23 @@ namespace PCRCaculator.Guild
             }
         }
         private int[] selectedBossEnemyids => SettingData?.GetCurrentPlayerGroup()?.selectedEnemyIDs ?? new int[1]{0};
+        public void setSelectedBossEnemyids(List<int> enemyids)
+        {
+            var group = SettingData.GetCurrentPlayerGroup();
+            if (group != null)
+            {
+                group.selectedEnemyIDs = enemyids.ToArray();
+            }
+        }
         private bool isEditingUBTime;
         private static string[] guildMonthNames = new string[12] { "白羊座", "金牛座", "双子座", "巨蟹座", "狮子座", "处女座", "天秤座", "天蝎座", "射手座", "摩羯座", "水瓶座", "双鱼座" };
         private static string[] guildTurn = new string[5] { "一阶段", "二阶段", "三阶段", "四阶段", "五阶段", };
         private int currentPage;
         private bool isInit;
         private int[] specialEnemyid;
+        private readonly List<int> labyrinthStageTypes = new();
+        private readonly List<int> labyrinthWaveGroupIds = new();
+        private readonly List<int[]> labyrinthWaveGroupOptionIcons = new();
         private int specialInputValue;
         public Image backgroundImage;
         public GameObject setImageButton;
@@ -112,6 +138,27 @@ namespace PCRCaculator.Guild
         public Text version;
         public InputField RandomSeed;
         public Toggle UseFixedRandomSeed;
+        public Toggle GuildLevelToggle;
+        public string[] TalentNames = { "火", "水", "风", "光", "暗" };
+        public List<Sprite> TalentSprites;
+        public List<Image> WeaknessSprites;
+        public List<Text> TalentTexts;
+        public List<Text> RoleMasteryTexts;
+        public List<GameObject> TalentBonus;
+        public int WaveGroupId;
+        public Dictionary<int, long> UnitTalentFormationBonusDictionary { get; set; } = new Dictionary<int, long>();
+        private Color[] elementColors = {
+            new Color(0xE7/255f, 0x55/255f, 0x4A/255f), // "#E7554A" 火
+            new Color(0x44/255f, 0x9C/255f, 0xE9/255f), // "#449CE9" 水
+            new Color(0x59/255f, 0xAF/255f, 0x41/255f), // "#59AF41" 风
+            new Color(0xF1/255f, 0xB1/255f, 0x2F/255f), // "#F1B12F" 光
+            new Color(0x7C/255f, 0x4D/255f, 0xBF/255f)  // "#7C4DBF" 暗
+        };
+        public List<Image> BossPictures;
+        public Text BossText;
+        public List<Image> TalentQuestBattleEffectPictures;
+        public GameObject ExtraEffectPrefab;
+        public GameObject relicButton;
         public static Dictionary<int, EnemyData> EnemyDataDic
         {
             get
@@ -121,19 +168,144 @@ namespace PCRCaculator.Guild
                     string enemyDataDicTxt = MainManager.Instance.LoadJsonDatas("Datas/EnemyDataDic");
                     enemyDataDic = JsonConvert.DeserializeObject<Dictionary<int, EnemyData>>(enemyDataDicTxt);
                 }*/
-                return enemyDataDic;
+                return MainManager.Instance.EnemyDataDic;
             }
-            set
+        }
+        public static Dictionary<int, EnemyData> TowerEnemyParameterDic
+        {
+            get
             {
-                enemyDataDic = value;
+                return MainManager.Instance.TowerEnemyParameterDic;
+            }
+        }
+        public static Dictionary<int, EnemyData> TalentQuestEnemyParameterDic
+        {
+            get
+            {
+                return MainManager.Instance.TalentQuestEnemyParameterDic;
+            }
+        }
+        public static Dictionary<int, WaveGroupDataBase> SecretDungeonWaveGroupDataDic
+        {
+            get
+            {
+                return MainManager.Instance.SecretDungeonWaveGroupDataDic;
+            }
+        }
+        public static Dictionary<int, WaveGroupDataBase> TalentQuestWaveGroupDataDic
+        {
+            get
+            {
+                return MainManager.Instance.TalentQuestWaveGroupDataDic;
+            }
+        }
+        public static Dictionary<int, EnemyData> AbyssEnemyParameterDic
+        {
+            get
+            {
+                return MainManager.Instance.AbyssEnemyParameterDic;
+            }
+        }
+        public static Dictionary<int, WaveGroupDataBase> LabyrinthWaveGroupDataDic
+        {
+            get
+            {
+                return MainManager.Instance.LabyrinthWaveGroupDataDic;
+            }
+        }
+        public static Dictionary<int, EnemyData> LabyrinthEnemyParameterDic
+        {
+            get
+            {
+                return MainManager.Instance.LabyrinthEnemyParameterDic;
+            }
+        }
+        public static Dictionary<int, WaveGroupDataBase> AbyssWaveGroupDataDic
+        {
+            get
+            {
+                return MainManager.Instance.AbyssWaveGroupDataDic;
+            }
+        }
+        public static Dictionary<int, int> AbyssQuestFilterDic
+        {
+            get
+            {
+                return MainManager.Instance.AbyssQuestFilterDic;
+            }
+        }
+        public static Dictionary<int, int> AbyssBossFilterDic
+        {
+            get
+            {
+                return MainManager.Instance.AbyssBossFilterDic;
+            }
+        }
+        public static Dictionary<int, WaveGroupDataBase> MirageWaveGroupDataDic
+        {
+            get
+            {
+                return MainManager.Instance.MirageWaveGroupDataDic;
+            }
+        }
+        public static Dictionary<int, EnemyData> MirageEnemyParameterDic
+        {
+            get
+            {
+                return MainManager.Instance.MirageEnemyParameterDic;
             }
         }
         public Dictionary<int, MasterEnemyMParts.EnemyMParts> EnemyMPartsDic
         {
             get => MainManager.Instance.EnemyMPartsDic;
         }
-        public bool isGuildBoss { get => toggles_ChooseType[0].isOn; }
-        private void Awake()
+        private const int SpecialBossPrefixDivisor = 10000000;
+        public int BossType => selectedBossEnemyids[0] / 100000000;
+        public bool IsGuildBoss { get => BossType == 4; }
+        public bool IsDungeonBoss { get => BossType == 5; }
+        public bool IsMirageBoss { get => IsMirageBossId(selectedBossEnemyids[0]); }
+        public bool IsTalentQuestBoss { get => BossType == 8; }
+        public bool IsAbyssBoss { get => BossType == 9; }
+        public bool IsLabyrinthBoss { get => IsLabyrinthBossId(selectedBossEnemyids[0]); }
+        public bool IsGuildBossId(int id) => id / 100000000 == 4;
+        public bool IsTalentQuestBossId(int id) => id / 100000000 == 8;
+        public bool IsAbyssBossId(int id) => id / 100000000 == 9;
+        public bool IsDungeonBossId(int id) => id / 100000000 == 5;
+        public bool IsMirageBossId(int id)
+        {
+            int prefix = id / SpecialBossPrefixDivisor;
+            return prefix == 75 || prefix == 76;
+        }
+        public bool IsLabyrinthBossId(int id) => id / SpecialBossPrefixDivisor == 77;
+#if UNITY_5_3_OR_NEWER
+        [UnityEngine.Serialization.FormerlySerializedAs("dungeonDropdown")]
+#endif
+        public Dropdown specialEnemyDropdown;
+        private const int LunaTower780ExWaveGroupId = 715707801;
+        private static readonly Dictionary<int, (int[] EnemyIds, int WaveGroupId)> specialEnemyIds = new()
+        {
+            { 0, (new[] { 710078001, 710078002, 710078003, 710078004, 710078005 }, LunaTower780ExWaveGroupId) },
+            { 1, (new[] { 710078005 }, LunaTower780ExWaveGroupId) },
+            { 2, (new[] { 501010901 }, 0) },
+            { 3, (new[] { 501010902 }, 0) },
+            { 4, (new[] { 501010903 }, 0) },
+            { 5, (new[] { 501010904 }, 0) },
+            { 6, (new[] { 501010905 }, 0) },
+            { 7, (new[] { 501011001 }, 0) },
+            { 8, (new[] { 501011002 }, 0) },
+            { 9, (new[] { 501011003 }, 0) },
+            { 10, (new[] { 501011004 }, 0) },
+        };
+
+        private static int GetSpecialEnemyWaveGroupId(int[] enemyIds)
+        {
+            if (enemyIds == null)
+                return 0;
+            return specialEnemyIds.Values
+                .FirstOrDefault(selection => selection.WaveGroupId != 0 && selection.EnemyIds.SequenceEqual(enemyIds))
+                .WaveGroupId;
+        }
+        public void Awake()
         {
             Instance = this;
 
@@ -141,7 +313,7 @@ namespace PCRCaculator.Guild
             //    string.Join("\n", typeof(UnitCtrl).GetProperties().Select(p => p.Name)));
             LoadAddedPlayerData();
         }
-        private void Start()
+        public void Start()
         {
             if (!isLightStart)
             {
@@ -158,7 +330,13 @@ namespace PCRCaculator.Guild
                 SettingInputs[11].onValueChanged.AddListener(OnInputField1ValueChanged);
                 SettingInputs[12].onValueChanged.AddListener(OnInputField2ValueChanged);
             }
-            version.text = "—   v" + Application.version+"   —";
+            version.text = "—   v" + Application.version + "   —";
+        }
+        private void OnInputField2ValueChanged(string value)
+        {
+            SettingInputs[11].onValueChanged.RemoveListener(OnInputField1ValueChanged);
+            SettingInputs[11].text = value;
+            SettingInputs[11].onValueChanged.AddListener(OnInputField1ValueChanged);
         }
         private void OnInfoButtonClick(Text text)
         { 
@@ -168,7 +346,9 @@ namespace PCRCaculator.Guild
                 textContent = "/" + textContent;
             }
             textContent = textContent.Replace("\n", "").Replace("\r", "");
+#if UNITY_5_3_OR_NEWER
             GUIUtility.systemCopyBuffer = textContent;
+#endif
             MainManager.Instance.WindowMessage("文本已复制并添加到末尾");
             SettingInputs[11].text += textContent.Replace("\n", "").Replace("\r", "");
         }
@@ -177,13 +357,6 @@ namespace PCRCaculator.Guild
             SettingInputs[12].onValueChanged.RemoveListener(OnInputField2ValueChanged);
             SettingInputs[12].text = value;
             SettingInputs[12].onValueChanged.AddListener(OnInputField2ValueChanged);
-        }
-
-        private void OnInputField2ValueChanged(string value)
-        {
-            SettingInputs[11].onValueChanged.RemoveListener(OnInputField1ValueChanged);
-            SettingInputs[11].text = value;
-            SettingInputs[11].onValueChanged.AddListener(OnInputField1ValueChanged);
         }
         private IEnumerator StartAfterWait()
         {
@@ -249,16 +422,15 @@ namespace PCRCaculator.Guild
                 return;
             if (unitData == null)
                 unitData = SettingData.GetCurrentPlayerData().playrCharacters[idx];
-            characterDetailButton.SetButton(unitData);
             BaseData baseData = MainManager.Instance.UnitRarityDic[unitData.unitId].GetBaseData(unitData);
             var baseDataEX = MainManager.Instance.UnitRarityDic[unitData.unitId].GetEXSkillValue(unitData);//,MyGameCtrl.Instance.tempData.isGuildBattle);
             characterDetailTexts[0].text = "" + baseData.RealHp + (baseDataEX.RealHp == 0 ? string.Empty : $"<color=#FF80C0>+{baseDataEX.RealHp}</color>");
             long accuracy = Mathf.RoundToInt(EnemyDataDic.ContainsKey(selectedBossEnemyids[0]) ? EnemyDataDic[selectedBossEnemyids[0]].baseData.Accuracy : 0);//boss命中
-            long dodge = baseData.dataint[9] / 100;//角色闪避
+            long dodge = baseData.dataint[7] / 100;//角色闪避
             double dodgerate = dodge <= accuracy ? 0 : 1 / (1 + 100.0 / (dodge - accuracy));//闪避率
             for (int i = 1; i < baseData.dataint.Length; i++)
             {
-                if (i == 9)
+                if (i == 7)
                 {
                     // 处理闪避率
                     characterDetailTexts[i].text = "" + baseData.dataint[i] / 100 + (baseDataEX.dataint[i] == 0 ? string.Empty : $"<color=#FF80C0>+{(baseData.dataint[i] + baseDataEX.dataint[i]) / 100.0 - baseData.dataint[i] / 100.0}</color>") + $"<color=#FF80C0> ({(dodgerate * 100).ToString("F2") + "%"})</color>";
@@ -301,13 +473,14 @@ namespace PCRCaculator.Guild
             {
                 if (toggle.isOn)
                 {
-                    SettingData.currentPlayerGroupNum = idx + currentPage*5-5;
+                    SettingData.currentPlayerGroupNum = idx + currentPage * 5 - 5;
                     AutoModeToggle.isOn = SettingData.GetCurrentPlayerGroup().useAutoMode;
                     SetModeToggle.isOn = SettingData.GetCurrentPlayerGroup().useSetMode;
                 }
                 idx++;
             }
             Refresh();
+            SaveDataToJson();
         }
         public void FinishEditingPlayers(AddedPlayerData playerData)
         {
@@ -348,18 +521,18 @@ namespace PCRCaculator.Guild
             string Path;
             try
             {
-                if (isGuildBoss)
+                if (toggles_ChooseType[0].isOn)
                 {
                     enemyid_0 = guildEnemyDatas[GetClanBattleID()].enemyIds[0][dropdowns_ChooseBoss[0].value];
                     //Path = "GuildEnemy/icon_unit_" + enemyDataDic[enemyid_0].unit_id;
                     //bossImage_ChooseBoss.sprite = MainManager.LoadSourceSprite(Path);
-                    bossImage_ChooseBoss.sprite = ABExTool.GetSprites(ABExTool.SpriteType.角色图标, EnemyDataDic[enemyid_0].unit_id);
-
-
+                    ABExTool.SetSprite(bossImage_ChooseBoss[0], ABExTool.SpriteType.角色图标, EnemyDataDic[enemyid_0].unit_id);
+                    for (int i = 0; i < 5; i++)
+                        bossImage_ChooseBoss[i].SetActive(i == 0);
                 }
                 else
                 {
-                    specialInput.text = "401042401";
+                    // specialInput.text = "401042401";
                     /*
               show_text.text = show_str[dropdowns_ChooseBoss[3].value];
               switch (dropdowns_ChooseBoss[3].value)
@@ -393,6 +566,821 @@ namespace PCRCaculator.Guild
                 MainManager.Instance.WindowConfigMessage($"会战{GetClanBattleID()}的配置缺失！", null);
             }
         }
+        public void OnChooseTalentQuestDropDownChanged()
+        {
+            TryApplyTalentQuestSelection();
+        }
+
+        private bool TryApplyTalentQuestSelection()
+        {
+            int firstOption = dropdowns_ChooseTalentQuestBoss[0].value + 1;
+            int secondOption = dropdowns_ChooseTalentQuestBoss[1].value + 1;
+            int thirdOption = dropdowns_ChooseTalentQuestBoss[2].value + 1;
+
+            // 构造wave_group_id
+            // 格式: 8 + firstOption(第2位) + 001(第3-5位固定) + secondOption-1*10 + thirdOption(第5-7位) + 1(最后1位)
+            string waveGroupIdStr = $"8{firstOption}001{(secondOption - 1) * 10 + thirdOption:D3}1";
+
+            if (!int.TryParse(waveGroupIdStr, out int waveGroupId))
+            {
+                Debug.LogError($"无法解析wave_group_id字符串: {waveGroupIdStr}");
+                return false;
+            }
+
+            if (!TryResolveTalentQuestSelection(
+                    TalentQuestWaveGroupDataDic,
+                    TalentQuestEnemyParameterDic,
+                    waveGroupId,
+                    out var enemyIds,
+                    out var error))
+            {
+                Debug.LogError(error);
+                return false;
+            }
+
+            WaveGroupId = waveGroupId;
+            specialEnemyid = enemyIds;
+            SetBossImages(enemyIds, TalentQuestEnemyParameterDic);
+            return true;
+        }
+
+        public static bool TryResolveTalentQuestSelection(
+            IReadOnlyDictionary<int, WaveGroupDataBase> waveGroups,
+            IReadOnlyDictionary<int, EnemyData> enemies,
+            int waveGroupId,
+            out int[] enemyIds,
+            out string error)
+        {
+            enemyIds = Array.Empty<int>();
+            var matchingData = waveGroups?.Values.FirstOrDefault(data => data?.wave_group_id == waveGroupId);
+            if (matchingData?.enemy_ids == null || matchingData.enemy_ids.Count == 0)
+            {
+                error = $"未找到属性深域wave_group_id: {waveGroupId}";
+                return false;
+            }
+
+            if (enemies == null)
+            {
+                error = $"属性深域wave_group_id {waveGroupId} 的敌人数据字典缺失";
+                return false;
+            }
+
+            var missingEnemyIds = matchingData.enemy_ids
+                .Where(enemyId => !enemies.TryGetValue(enemyId, out var enemy) || enemy?.detailData == null)
+                .Distinct()
+                .ToArray();
+            if (missingEnemyIds.Length > 0)
+            {
+                error =
+                    $"属性深域wave_group_id {waveGroupId} 的敌人数据不完整: {string.Join(",", missingEnemyIds)}";
+                return false;
+            }
+
+            enemyIds = matchingData.enemy_ids.ToArray();
+            error = null;
+            return true;
+        }
+        public void UpdateTalentQuestDropdownOptions()
+        {
+            Dropdown secondDropdown = dropdowns_ChooseTalentQuestBoss[1];
+            secondDropdown.ClearOptions();
+
+            List<string> secondDropdownOptions = new List<string>();
+
+            if (TalentQuestWaveGroupDataDic != null)
+            {
+                int optionCount = Mathf.CeilToInt(TalentQuestWaveGroupDataDic.Count / 50.0f);
+
+                for (int i = 1; i <= optionCount; i++)
+                {
+                    secondDropdownOptions.Add(i.ToString());
+                }
+            }
+
+            secondDropdown.AddOptions(secondDropdownOptions);
+        }
+        // 深渊讨伐战期数选项
+        public void UpdateAbyssFirstDropdownOptions()
+        {
+            Dropdown firstDropdown = dropdowns_ChooseAbyssBoss[0];
+            firstDropdown.ClearOptions();
+
+            List<string> firstDropdownOptions = new List<string>();
+
+            if (AbyssWaveGroupDataDic != null)
+            {
+                int optionCount = Mathf.CeilToInt(AbyssWaveGroupDataDic.Count / 15.0f);
+
+                for (int i = 1; i <= optionCount; i++)
+                {
+                    firstDropdownOptions.Add($"第{i}期");
+                }
+            }
+
+            firstDropdown.AddOptions(firstDropdownOptions);
+        }
+
+        public void UpdateAbyssThirdDropdownOptions()
+        {
+            Dropdown thirdDropdown = dropdowns_ChooseAbyssBoss[2];
+            thirdDropdown.ClearOptions();
+
+            List<string> thirdDropdownOptions = new List<string>();
+
+            if (dropdowns_ChooseAbyssBoss[1].value == 0)
+            {
+                thirdDropdownOptions.Add("N");
+                thirdDropdownOptions.Add("H");
+                thirdDropdownOptions.Add("VH");
+            }
+            else
+            {
+                thirdDropdownOptions.Add("N");
+                thirdDropdownOptions.Add("H");
+                thirdDropdownOptions.Add("V");
+                thirdDropdownOptions.Add("EX");
+            }
+
+            thirdDropdown.AddOptions(thirdDropdownOptions);
+        }
+        public void OnChooseAbyssDropDownChanged()
+        {
+            int firstOption = dropdowns_ChooseAbyssBoss[0].value;
+            int secondOption = dropdowns_ChooseAbyssBoss[1].value;
+            int thirdOption = dropdowns_ChooseAbyssBoss[2].value + 1;
+
+            Dictionary<int, int> sourceDic;
+            if (secondOption == 0)
+            {
+                // 当 firstOption 为 0 时，使用 AbyssQuestFilterDic
+                sourceDic = AbyssQuestFilterDic;
+            }
+            else
+            {
+                // 当 firstOption 大于 0 时，使用 AbyssBossFilterDic
+                sourceDic = AbyssBossFilterDic;
+            }
+            var sortedAbyssIds = sourceDic.Keys
+                .OrderBy(x => x)
+                .ToArray();
+
+            int selectedAbyssId = sortedAbyssIds[firstOption];
+            int abyssWaveGroupIdPrefix = sourceDic[selectedAbyssId];
+
+            // 构造wave_group_id
+            // 格式: abyssWaveGroupIdPrefix(第1-5位) + secondOption(第6位) + thirdOption(第7位) + 00(最后2位)
+            int waveGroupId = abyssWaveGroupIdPrefix + secondOption * 1000 + thirdOption * 100;
+
+            WaveGroupId = waveGroupId;
+            var matchingData = AbyssWaveGroupDataDic?.Values
+                .FirstOrDefault(data => data.wave_group_id == waveGroupId);
+            if (matchingData != null)
+            {
+                specialEnemyid = matchingData.enemy_ids.ToArray();
+                SetBossImages(specialEnemyid, AbyssEnemyParameterDic);
+            }
+            else
+            {
+                Debug.LogError($"未找到匹配的wave group数据: {waveGroupId}");
+            }
+        }
+        public void UpdateSecretDungeonFirstDropdownOptions()
+        {
+            Dropdown firstDropdown = dropdowns_ChooseSecretDungeonBoss[0];
+            firstDropdown.ClearOptions();
+
+            List<string> firstDropdownOptions = new List<string>();
+
+            if (SecretDungeonWaveGroupDataDic != null)
+            {
+                int optionCount = Mathf.CeilToInt(SecretDungeonWaveGroupDataDic.Count / 25.0f);
+
+                for (int i = 1; i <= optionCount; i++)
+                {
+                    firstDropdownOptions.Add($"第{i}期");
+                }
+            }
+
+            firstDropdown.AddOptions(firstDropdownOptions);
+        }
+        public void OnChooseSecretDungeonDropDownChanged()
+        {
+            int firstOption = dropdowns_ChooseSecretDungeonBoss[0].value + 1;
+            int secondOption = dropdowns_ChooseSecretDungeonBoss[1].value + 1;
+            int thirdOption = dropdowns_ChooseSecretDungeonBoss[2].value + 3;
+
+            // 构造wave_group_id
+            // 格式: 5020 + firstOption(第5-6位) + secondOption(第7位) + thirdOption(第8位) + 1(最后1位)
+            string waveGroupIdStr = $"5020{firstOption:D2}{secondOption}{thirdOption}1";
+
+            if (int.TryParse(waveGroupIdStr, out int waveGroupId))
+            {
+                WaveGroupId = waveGroupId;
+                var matchingData = SecretDungeonWaveGroupDataDic?.Values
+                    .FirstOrDefault(data => data.wave_group_id == waveGroupId);
+                specialEnemyid = matchingData.enemy_ids.ToArray();
+                SetBossImages(specialEnemyid, EnemyDataDic);
+            }
+            else
+            {
+                Debug.LogError($"无法解析wave_group_id字符串: {waveGroupIdStr}");
+            }
+        }
+        public void UpdateLabyrinthDropdownOptions()
+        {
+            if (dropdowns_ChooseLabyrinthBoss == null || dropdowns_ChooseLabyrinthBoss.Count == 0)
+            {
+                return;
+            }
+
+            Dropdown dropdown1 = dropdowns_ChooseLabyrinthBoss[0];
+            if (dropdown1 == null)
+            {
+                return;
+            }
+
+            dropdown1.ClearOptions();
+
+            List<string> options = new();
+            var difficultyEffects = MainManager.Instance?.LabyrinthDifficultyEffectDic;
+            if (difficultyEffects != null)
+            {
+                int maxDifficulty = difficultyEffects.Values
+                    .Where(effect => effect != null)
+                    .Select(effect => effect.difficulty)
+                    .DefaultIfEmpty(0)
+                    .Max();
+
+                for (int difficulty = 1; difficulty <= maxDifficulty; difficulty++)
+                {
+                    options.Add($"难度{difficulty}");
+                }
+            }
+
+            dropdown1.AddOptions(options);
+#if UNITY_5_3_OR_NEWER
+            dropdown1.onValueChanged.RemoveListener(OnLabyrinthDifficultyChanged);
+            dropdown1.onValueChanged.AddListener(OnLabyrinthDifficultyChanged);
+#endif
+            UpdateLabyrinthFloorDropdownOptions();
+        }
+
+        private void OnLabyrinthDifficultyChanged(int _)
+        {
+            UpdateLabyrinthFloorDropdownOptions();
+        }
+
+        public void UpdateLabyrinthFloorDropdownOptions()
+        {
+            if (dropdowns_ChooseLabyrinthBoss == null || dropdowns_ChooseLabyrinthBoss.Count < 2)
+            {
+                return;
+            }
+
+            Dropdown difficultyDropdown = dropdowns_ChooseLabyrinthBoss[0];
+            Dropdown floorDropdown = dropdowns_ChooseLabyrinthBoss[1];
+            if (difficultyDropdown == null || floorDropdown == null)
+            {
+                return;
+            }
+
+            floorDropdown.ClearOptions();
+
+            int floorCount = difficultyDropdown.value == 0 ? 3 : 5;
+            List<string> options = new();
+            for (int floor = 1; floor <= floorCount; floor++)
+            {
+                options.Add($"第{floor}层");
+            }
+
+            floorDropdown.AddOptions(options);
+#if UNITY_5_3_OR_NEWER
+            floorDropdown.onValueChanged.RemoveListener(OnLabyrinthFloorChanged);
+            floorDropdown.onValueChanged.AddListener(OnLabyrinthFloorChanged);
+#endif
+            UpdateLabyrinthStageDropdownOptions();
+        }
+
+        private void OnLabyrinthFloorChanged(int _)
+        {
+            UpdateLabyrinthStageDropdownOptions();
+        }
+
+        public void UpdateLabyrinthStageDropdownOptions()
+        {
+            if (dropdowns_ChooseLabyrinthBoss == null || dropdowns_ChooseLabyrinthBoss.Count < 3)
+            {
+                return;
+            }
+
+            Dropdown difficultyDropdown = dropdowns_ChooseLabyrinthBoss[0];
+            Dropdown floorDropdown = dropdowns_ChooseLabyrinthBoss[1];
+            Dropdown stageDropdown = dropdowns_ChooseLabyrinthBoss[2];
+            if (difficultyDropdown == null || floorDropdown == null || stageDropdown == null)
+            {
+                return;
+            }
+
+            stageDropdown.ClearOptions();
+
+            int floor = floorDropdown.value + 1;
+            labyrinthStageTypes.Clear();
+            labyrinthStageTypes.AddRange(GetLabyrinthStageTypes(MainManager.Instance?.LabyrinthQuestDataDic?.Values,
+                difficultyDropdown.value + 1, floor));
+            stageDropdown.AddOptions(labyrinthStageTypes.Select(GetLabyrinthStageName).ToList());
+#if UNITY_5_3_OR_NEWER
+            stageDropdown.onValueChanged.RemoveListener(OnLabyrinthStageChanged);
+            stageDropdown.onValueChanged.AddListener(OnLabyrinthStageChanged);
+#endif
+            UpdateLabyrinthWaveGroupDropdownOptions();
+        }
+
+        private void OnLabyrinthStageChanged(int _)
+        {
+            UpdateLabyrinthWaveGroupDropdownOptions();
+        }
+
+        private static List<int> GetLabyrinthStageTypes(IEnumerable<labyrinth_quest_data> quests, int difficulty, int floor)
+        {
+            var types = new List<int> { 1, 2 };
+            if (floor == 3 || floor == 5)
+                types.Add(3);
+            if (quests?.Any(quest => MatchesLabyrinthRegularQuest(quest, difficulty, floor, 4)) == true)
+                types.Add(4);
+            return types;
+        }
+
+        private static string GetLabyrinthStageName(int stage) => stage switch
+        {
+            1 => "普通关卡",
+            2 => "极难关卡",
+            4 => "地狱关卡",
+            3 => "BOSS关卡",
+            _ => $"关卡{stage}",
+        };
+
+        private int GetSelectedLabyrinthStageType()
+        {
+            var dropdown = dropdowns_ChooseLabyrinthBoss != null && dropdowns_ChooseLabyrinthBoss.Count > 2
+                ? dropdowns_ChooseLabyrinthBoss[2] : null;
+            return dropdown != null && dropdown.value >= 0 && dropdown.value < labyrinthStageTypes.Count
+                ? labyrinthStageTypes[dropdown.value] : 0;
+        }
+
+        public void UpdateLabyrinthWaveGroupDropdownOptions()
+        {
+            if (dropdowns_ChooseLabyrinthBoss == null || dropdowns_ChooseLabyrinthBoss.Count < 4)
+            {
+                return;
+            }
+
+            Dropdown difficultyDropdown = dropdowns_ChooseLabyrinthBoss[0];
+            Dropdown floorDropdown = dropdowns_ChooseLabyrinthBoss[1];
+            Dropdown stageDropdown = dropdowns_ChooseLabyrinthBoss[2];
+            Dropdown waveGroupDropdown = dropdowns_ChooseLabyrinthBoss[3];
+            if (difficultyDropdown == null || floorDropdown == null || stageDropdown == null || waveGroupDropdown == null)
+            {
+                return;
+            }
+
+            waveGroupDropdown.ClearOptions();
+
+            int difficulty = difficultyDropdown.value + 1;
+            int floor = floorDropdown.value + 1;
+            int stage = GetSelectedLabyrinthStageType();
+            List<WaveGroupDataBase> matchingWaveGroups;
+            if (stage == 1 || stage == 2 || stage == 4)
+            {
+                var matchingWaveGroupIds = new HashSet<int>(MainManager.Instance?.LabyrinthQuestDataDic?
+                    .Values
+                    .Where(data => MatchesLabyrinthRegularQuest(data, difficulty, floor, stage))
+                    .Select(data => data.wave_group_id) ?? Enumerable.Empty<int>());
+                matchingWaveGroups = LabyrinthWaveGroupDataDic?.Values
+                    .Where(data => data != null && matchingWaveGroupIds.Contains(data.wave_group_id))
+                    .OrderBy(data => data.wave_group_id)
+                    .ToList() ?? new List<WaveGroupDataBase>();
+            }
+            else
+            {
+                string waveGroupPrefix = $"770{floor}{stage}";
+                var waveGroupsForStage = LabyrinthWaveGroupDataDic?.Values
+                    .Where(data => data != null && data.wave_group_id.ToString().StartsWith(waveGroupPrefix))
+                    .OrderBy(data => data.wave_group_id)
+                    .ToList() ?? new List<WaveGroupDataBase>();
+                GetLabyrinthWaveGroupRange(difficulty, stage, out int skipCount, out int takeCount);
+                matchingWaveGroups = waveGroupsForStage.Skip(skipCount).Take(takeCount).ToList();
+            }
+
+#if UNITY_5_3_OR_NEWER
+            EnsureLabyrinthWaveGroupDropdownImages(waveGroupDropdown);
+#endif
+            labyrinthWaveGroupIds.Clear();
+            labyrinthWaveGroupOptionIcons.Clear();
+            List<Dropdown.OptionData> options = new();
+            foreach (var waveGroupData in matchingWaveGroups)
+            {
+                labyrinthWaveGroupIds.Add(waveGroupData.wave_group_id);
+                labyrinthWaveGroupOptionIcons.Add(GetLabyrinthWaveGroupIconIds(waveGroupData));
+                options.Add(new Dropdown.OptionData(string.Empty));
+            }
+
+            waveGroupDropdown.AddOptions(options);
+#if UNITY_5_3_OR_NEWER
+            waveGroupDropdown.onValueChanged.RemoveListener(OnLabyrinthWaveGroupChanged);
+            waveGroupDropdown.onValueChanged.AddListener(OnLabyrinthWaveGroupChanged);
+#endif
+            UpdateLabyrinthBossImages();
+        }
+
+        private static bool MatchesLabyrinthRegularQuest(labyrinth_quest_data quest, int difficulty, int floor, int stage)
+        {
+            if (quest == null || difficulty <= 0 || quest.reward_id <= 0)
+                return false;
+
+            bool matchesStage = (stage == 1 || stage == 2 || stage == 4) && quest.quest_type == stage;
+            if (!matchesStage || quest.reward_id / 10 % 10 != floor)
+                return false;
+
+            // 现有 reward_id 编码为 难度 * 100 + 层数 * 10 + 奖励类型。
+            // 难度 1～5 共用旧组关卡；难度 6 起每个难度有独立关卡记录。
+            // 从记录关联到波次，不依赖波次数量或波次 ID 中关卡序号的位数。
+            int questDifficulty = quest.reward_id / 100;
+            return difficulty <= 5 ? questDifficulty >= 1 && questDifficulty <= 5
+                : questDifficulty == difficulty;
+        }
+
+        private static void GetLabyrinthWaveGroupRange(int difficulty, int stage, out int skipCount, out int takeCount)
+        {
+            switch (stage)
+            {
+                case 3: // BOSS 关卡：难度 1、2 共用前 5 个，之后每个难度对应 5 个关卡
+                    skipCount = Mathf.Max(0, difficulty - 2) * 5;
+                    takeCount = 5;
+                    break;
+                default:
+                    skipCount = 0;
+                    takeCount = 0;
+                    break;
+            }
+        }
+
+        private void OnLabyrinthWaveGroupChanged(int _)
+        {
+            UpdateLabyrinthBossImages();
+        }
+
+        private void RestoreLabyrinthDropdownSelection(GuildPlayerGroupData group)
+        {
+            if (group == null || dropdowns_ChooseLabyrinthBoss == null || dropdowns_ChooseLabyrinthBoss.Count < 4)
+            {
+                return;
+            }
+
+            // 依次赋值以触发下一级下拉框的选项重建。
+            UpdateLabyrinthDropdownOptions();
+            SetLabyrinthDropdownValue(dropdowns_ChooseLabyrinthBoss[0], group.labyrinthDifficulty - 1);
+            SetLabyrinthDropdownValue(dropdowns_ChooseLabyrinthBoss[1], group.labyrinthFloor - 1);
+            SetLabyrinthDropdownValue(dropdowns_ChooseLabyrinthBoss[2], labyrinthStageTypes.IndexOf(group.labyrinthBossType));
+
+            int waveGroupOptionIndex = labyrinthWaveGroupIds.IndexOf(group.labyrinthWaveGroupId);
+            SetLabyrinthDropdownValue(dropdowns_ChooseLabyrinthBoss[3], waveGroupOptionIndex);
+        }
+
+        private static void SetLabyrinthDropdownValue(Dropdown dropdown, int value)
+        {
+            if (dropdown != null && value >= 0 && value < dropdown.options.Count)
+            {
+                dropdown.value = value;
+            }
+        }
+
+        private bool TryApplyLabyrinthSelection(GuildPlayerGroupData group, out string error)
+        {
+            error = null;
+            if (dropdowns_ChooseLabyrinthBoss == null || dropdowns_ChooseLabyrinthBoss.Count < 4)
+            {
+                error = "黎明界关卡选项未完整配置。";
+                return false;
+            }
+
+            Dropdown difficultyDropdown = dropdowns_ChooseLabyrinthBoss[0];
+            Dropdown floorDropdown = dropdowns_ChooseLabyrinthBoss[1];
+            Dropdown bossTypeDropdown = dropdowns_ChooseLabyrinthBoss[2];
+            Dropdown waveGroupDropdown = dropdowns_ChooseLabyrinthBoss[3];
+            if (difficultyDropdown == null || floorDropdown == null || bossTypeDropdown == null || waveGroupDropdown == null)
+            {
+                error = "黎明界关卡选项未初始化。";
+                return false;
+            }
+
+            int stage = GetSelectedLabyrinthStageType();
+            if (stage == 0)
+            {
+                error = "请选择一个有效的黎明界关卡类型。";
+                return false;
+            }
+
+            int waveGroupOptionIndex = waveGroupDropdown.value;
+            if (waveGroupOptionIndex < 0 || waveGroupOptionIndex >= labyrinthWaveGroupIds.Count)
+            {
+                error = "请选择一个有效的黎明界关卡。";
+                return false;
+            }
+
+            int waveGroupId = labyrinthWaveGroupIds[waveGroupOptionIndex];
+            var waveGroups = LabyrinthWaveGroupDataDic;
+            if (waveGroups == null || !waveGroups.TryGetValue(waveGroupId, out WaveGroupDataBase waveGroupData) ||
+                waveGroupData?.enemy_ids == null || waveGroupData.enemy_ids.Count == 0)
+            {
+                error = $"找不到黎明界关卡数据: {waveGroupId}。";
+                return false;
+            }
+
+            var questData = MainManager.Instance?.LabyrinthQuestDataDic?
+                .Values
+                .Where(data => data != null && data.wave_group_id == waveGroupId
+                    && (stage == 3 || MatchesLabyrinthRegularQuest(data,
+                        difficultyDropdown.value + 1, floorDropdown.value + 1, stage)))
+                .OrderBy(data => data.quest_type)
+                .ThenBy(data => data.quest_id)
+                .FirstOrDefault();
+            if (questData == null)
+            {
+                error = $"找不到黎明界关卡数据: wave_group_id={waveGroupId}。";
+                return false;
+            }
+
+            // 难度和层数从 1 开始；关卡类型通过选项映射取得，避免无 BOSS 的层将地狱类型存成 3。
+            group.labyrinthDifficulty = difficultyDropdown.value + 1;
+            group.labyrinthFloor = floorDropdown.value + 1;
+            group.labyrinthBossType = stage;
+            group.labyrinthWaveGroupId = waveGroupId;
+            group.labyrinthQuestId = questData.quest_id;
+
+            WaveGroupId = waveGroupId;
+            specialEnemyid = waveGroupData.enemy_ids.ToArray();
+            SetBossImages(specialEnemyid, LabyrinthEnemyParameterDic);
+            return true;
+        }
+
+        private static void ClearLabyrinthSelection(GuildPlayerGroupData group)
+        {
+            group.labyrinthQuestId = 0;
+            group.labyrinthDifficulty = 0;
+            group.labyrinthFloor = 0;
+            group.labyrinthBossType = 0;
+            group.labyrinthWaveGroupId = 0;
+        }
+
+        private void UpdateLabyrinthBossImages()
+        {
+            if (dropdowns_ChooseLabyrinthBoss == null || dropdowns_ChooseLabyrinthBoss.Count < 4)
+            {
+                return;
+            }
+
+            Dropdown waveGroupDropdown = dropdowns_ChooseLabyrinthBoss[3];
+            if (waveGroupDropdown == null || waveGroupDropdown.options.Count == 0)
+            {
+                return;
+            }
+
+            if (waveGroupDropdown.value < 0 || waveGroupDropdown.value >= labyrinthWaveGroupIds.Count)
+            {
+                return;
+            }
+
+            int waveGroupId = labyrinthWaveGroupIds[waveGroupDropdown.value];
+            if (!LabyrinthWaveGroupDataDic.TryGetValue(waveGroupId, out WaveGroupDataBase waveGroupData) ||
+                waveGroupData?.enemy_ids == null)
+            {
+                return;
+            }
+
+            WaveGroupId = waveGroupId;
+            specialEnemyid = waveGroupData.enemy_ids.ToArray();
+            SetBossImages(specialEnemyid, LabyrinthEnemyParameterDic);
+        }
+
+        private int[] GetLabyrinthWaveGroupIconIds(WaveGroupDataBase waveGroupData)
+        {
+            if (waveGroupData?.enemy_ids == null || LabyrinthEnemyParameterDic == null)
+            {
+                return Array.Empty<int>();
+            }
+
+            List<int> icons = new();
+            foreach (int enemyId in waveGroupData.enemy_ids)
+            {
+                if (!LabyrinthEnemyParameterDic.TryGetValue(enemyId, out var enemyData) || enemyData?.detailData == null)
+                {
+                    continue;
+                }
+
+                int prefabId = enemyData.detailData.prefab_id;
+                if (prefabId <= 0)
+                    continue;
+                int iconId = enemyData.detailData.visual_change_flag == 1
+                    ? prefabId + (enemyData.rarity > 5 ? 60 : 30)
+                    : prefabId;
+                if (enemyData.detailData.visual_change_flag == 1 &&
+                    ABExTool.GetSprites(ABExTool.SpriteType.角色图标, iconId) == null)
+                    iconId = prefabId;
+                icons.Add(iconId);
+            }
+
+            return icons.ToArray();
+        }
+
+#if UNITY_5_3_OR_NEWER
+        private void EnsureLabyrinthWaveGroupDropdownImages(Dropdown dropdown)
+        {
+            if (dropdown.transform.Find("LabyrinthWaveGroupCaptionIcons") == null)
+            {
+                CreateLabyrinthDropdownIconRow(dropdown.transform, "LabyrinthWaveGroupCaptionIcons");
+            }
+
+            if (dropdown.itemText != null &&
+                dropdown.itemText.transform.parent.Find("LabyrinthWaveGroupItemIcons") == null)
+            {
+                CreateLabyrinthDropdownIconRow(
+                    dropdown.itemText.transform.parent,
+                    "LabyrinthWaveGroupItemIcons");
+            }
+        }
+
+        private static void CreateLabyrinthDropdownIconRow(Transform parent, string name)
+        {
+            var rowObject = new GameObject(name, typeof(RectTransform));
+            rowObject.transform.SetParent(parent, false);
+
+            var rowRect = (RectTransform)rowObject.transform;
+            rowRect.anchorMin = new Vector2(0f, 0f);
+            rowRect.anchorMax = new Vector2(1f, 1f);
+            rowRect.offsetMin = Vector2.zero;
+            rowRect.offsetMax = Vector2.zero;
+
+            for (int index = 0; index < 5; index++)
+            {
+                var iconObject = new GameObject($"Icon{index + 1}", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+                iconObject.transform.SetParent(rowObject.transform, false);
+
+                var iconRect = (RectTransform)iconObject.transform;
+                iconRect.anchorMin = new Vector2(0f, 0.5f);
+                iconRect.anchorMax = new Vector2(0f, 0.5f);
+                iconRect.pivot = new Vector2(0f, 0.5f);
+                iconRect.anchoredPosition = new Vector2(4f + index * 32f, 0f);
+                iconRect.sizeDelta = new Vector2(28f, 28f);
+
+                var iconImage = iconObject.GetComponent<Image>();
+                iconImage.preserveAspect = true;
+                iconImage.raycastTarget = false;
+                iconImage.enabled = false;
+            }
+        }
+
+        private void LateUpdate()
+        {
+            if (dropdowns_ChooseLabyrinthBoss == null || dropdowns_ChooseLabyrinthBoss.Count < 4 ||
+                labyrinthWaveGroupOptionIcons.Count == 0)
+            {
+                return;
+            }
+
+            Dropdown waveGroupDropdown = dropdowns_ChooseLabyrinthBoss[3];
+            if (waveGroupDropdown == null)
+            {
+                return;
+            }
+
+            RefreshLabyrinthDropdownIconRow(
+                waveGroupDropdown.transform.Find("LabyrinthWaveGroupCaptionIcons"),
+                waveGroupDropdown.value);
+
+            Transform templateIconRow = waveGroupDropdown.itemText?.transform.parent.Find("LabyrinthWaveGroupItemIcons");
+            var visibleIconRows = waveGroupDropdown
+                .GetComponentsInChildren<Transform>(true)
+                .Where(transform =>
+                    transform.name == "LabyrinthWaveGroupItemIcons" &&
+                    transform != templateIconRow &&
+                    transform.gameObject.activeInHierarchy)
+                .ToArray();
+            for (int index = 0; index < visibleIconRows.Length; index++)
+            {
+                RefreshLabyrinthDropdownIconRow(visibleIconRows[index], index);
+            }
+        }
+
+        private void RefreshLabyrinthDropdownIconRow(Transform iconRow, int optionIndex)
+        {
+            if (iconRow == null)
+            {
+                return;
+            }
+
+            int[] icons = optionIndex >= 0 && optionIndex < labyrinthWaveGroupOptionIcons.Count
+                ? labyrinthWaveGroupOptionIcons[optionIndex]
+                : Array.Empty<int>();
+            for (int index = 0; index < iconRow.childCount; index++)
+            {
+                var iconImage = iconRow.GetChild(index).GetComponent<Image>();
+                if (iconImage == null)
+                {
+                    continue;
+                }
+
+                if (index < icons.Length)
+                    ABExTool.SetSprite(iconImage, ABExTool.SpriteType.角色图标, icons[index]);
+                else
+                    ABExTool.SetSprite(iconImage, (Sprite)null);
+                iconImage.enabled = index < icons.Length;
+            }
+        }
+#endif
+        public void UpdateMirageAreaDropdownOptions()
+        {
+            Dropdown dropdown = dropdowns_ChooseMirageBoss[0];
+            if (dropdown == null) return;
+            dropdown.ClearOptions();
+
+            List<string> options = new()
+            {
+                "追忆战日常"
+            };
+
+            if (MainManager.Instance.MirageNemesisAreaDic != null)
+            {
+                foreach (var kvp in MainManager.Instance.MirageNemesisAreaDic.OrderBy(x => x.Key))
+                {
+                    options.Add(kvp.Value.nemesis_area_name);
+                }
+            }
+
+            dropdown.AddOptions(options);
+        }
+        public void UpdateMirageDropdownOptions()
+        {
+            Dropdown floorDropdown = dropdowns_ChooseMirageBoss[1];
+            floorDropdown.ClearOptions();
+
+            List<string> floorDropdownOptions = new List<string>();
+
+            if (MirageWaveGroupDataDic != null)
+            {
+                int selectedFirstOption = dropdowns_ChooseMirageBoss[0].value;
+                int targetPrefix;
+
+                // 根据dropdowns_ChooseMirageBoss[0]的值确定目标前缀
+                if (selectedFirstOption == 0)
+                {
+                    targetPrefix = 7500;
+                }
+                else
+                {
+                    targetPrefix = 7600 + selectedFirstOption;
+                }
+
+                // 筛选符合条件的wave_group_id
+                var optionCount = MirageWaveGroupDataDic.Values
+                    .Where(data => data.wave_group_id / 100000 == targetPrefix)
+                    .ToList().Count;
+
+                for (int i = 1; i <= optionCount; i++)
+                {
+                    floorDropdownOptions.Add($"第{i}层");
+                }
+            }
+
+            floorDropdown.AddOptions(floorDropdownOptions);
+        }
+        public void OnChooseMirageDropDownChanged()
+        {
+            int firstOption = dropdowns_ChooseMirageBoss[0].value;
+            int secondOption = dropdowns_ChooseMirageBoss[1].value + 1;
+            string waveGroupIdStr = "";
+            if (firstOption == 0)
+            {
+                waveGroupIdStr += $"75";
+            }
+            else
+            {
+                waveGroupIdStr += $"76";
+            }
+            waveGroupIdStr += $"{firstOption:D2}00{secondOption:D2}1";
+
+            if (int.TryParse(waveGroupIdStr, out int waveGroupId))
+            {
+                WaveGroupId = waveGroupId;
+                var matchingData = MirageWaveGroupDataDic?.Values
+                    .FirstOrDefault(data => data.wave_group_id == waveGroupId);
+                specialEnemyid = matchingData.enemy_ids.ToArray();
+                SetBossImages(specialEnemyid, MirageEnemyParameterDic);
+            }
+            else
+            {
+                Debug.LogError($"无法解析wave_group_id字符串: {waveGroupIdStr}");
+            }
+        }
         public void UpdateDropdownOptions()
         {
             Dropdown dp = dropdowns_ChooseBoss[1];
@@ -410,34 +1398,56 @@ namespace PCRCaculator.Guild
             {
                 selectedOptions.Add(guildTurn[i]);
             }
-            
+
             // 创建新的选项列表
             List<Dropdown.OptionData> optionDataList = new List<Dropdown.OptionData>();
             foreach (string option in selectedOptions)
             {
-              optionDataList.Add(new Dropdown.OptionData(option));
+                optionDataList.Add(new Dropdown.OptionData(option));
             }
-    
+
             // 更新 Dropdown 的选项
             dp.AddOptions(optionDataList);
         }
+        public void OnDungeonDropdownValueChanged()
+        {
+            if (!toggles_ChooseType[0].isOn && specialEnemyDropdown != null
+                && specialEnemyIds.TryGetValue(specialEnemyDropdown.value, out var selection))
+            {
+                var enemyIds = selection.EnemyIds;
+                if (enemyIds.All(enemyId => TowerEnemyParameterDic.ContainsKey(enemyId)
+                    || EnemyDataDic.ContainsKey(enemyId)))
+                {
+                    specialInput.text = string.Join(",", enemyIds);
+                    OnInputFinished();
+                }
+                else
+                {
+                    specialInput.text = "";
+                }
+            }
+        }
         public void OnInputFinished()
         {
-            if (!isGuildBoss)
+            if (!toggles_ChooseType[0].isOn)
             {
                 var bossid = specialInput.text.Split(',').Select(x => int.Parse(x, NumberStyles.Any)).ToArray();
-                EnemyData data = null;
-                if (bossid.Reverse().All(x => EnemyDataDic.TryGetValue(x, out data)))
+                if (bossid.All(enemyId => TowerEnemyParameterDic.ContainsKey(enemyId)
+                    || EnemyDataDic.ContainsKey(enemyId)))
                 {
-                    //string Path = "GuildEnemy/icon_unit_" + data.unit_id;
-                    //bossImage_ChooseBoss.sprite = MainManager.LoadSourceSprite(Path);
-                    bossImage_ChooseBoss.sprite = ABExTool.GetSprites(ABExTool.SpriteType.角色图标, data.unit_id);
+                    var inputEnemyDataDic = bossid.Distinct().ToDictionary(
+                        enemyId => enemyId,
+                        enemyId => TowerEnemyParameterDic.TryGetValue(enemyId, out var enemyData)
+                            ? enemyData : EnemyDataDic[enemyId]);
                     specialEnemyid = bossid;
+                    WaveGroupId = GetSpecialEnemyWaveGroupId(bossid);
+                    SetBossImages(specialEnemyid, inputEnemyDataDic);
                 }
                 else
                 {
                     MainManager.Instance.WindowConfigMessage("bossID无效！", null);
                     specialEnemyid = new[] { 0 };
+                    WaveGroupId = 0;
                 }
                 specialInputValue = 0;
             }
@@ -445,34 +1455,123 @@ namespace PCRCaculator.Guild
         public void FinishChooseBossButton()
         {
             int[] enemyId = new int[] {0};
-            if (isGuildBoss)
+            var group = SettingData.GetCurrentPlayerGroup();
+            bool isLabyrinthSelected = toggles_ChooseType.Count > 5 && toggles_ChooseType[5].isOn;
+            if (toggles_ChooseType[0].isOn)
             {
                 //int month = dropdowns_ChooseBoss[2].value;
                 int clanBattleID = GetClanBattleID();
                 int month = clanBattleID - 1000;
-                SettingData.GetCurrentPlayerGroup().currentGuildMonth = GetClanBattleID();
-                bossDetailTexts[3].text = $"{guildMonthNames[(month + 11) % 12]}\n<size=10>({GetClanBattleID()})</size>";
-                int num = dropdowns_ChooseBoss[0].value; 
-                SettingData.GetCurrentPlayerGroup().currentGuildEnemyNum = num;
-                int turn = dropdowns_ChooseBoss[1].value + 1; 
-                SettingData.GetCurrentPlayerGroup().currentTurn = turn;
+                group.currentGuildMonth = GetClanBattleID();
+                int num = dropdowns_ChooseBoss[0].value;
+                group.currentGuildEnemyNum = num;
+                int turn = dropdowns_ChooseBoss[1].value + 1;
+                group.currentTurn = turn;
                 turn = clanBattleID >= 1067 && turn == 1 ? turn - 1 : turn;
-                enemyId = new [] {GetGuildBossID(clanBattleID, num, turn)};
+                enemyId = new[] { GetGuildBossID(clanBattleID, num, turn) };
             }
             else
             {
+                if (toggles_ChooseType[1].isOn)
+                {
+                    if (!TryApplyTalentQuestSelection())
+                        return;
+                }
+                else if (toggles_ChooseType[2].isOn)
+                {
+                    OnChooseAbyssDropDownChanged();
+                }
+                else if (toggles_ChooseType[4].isOn)
+                {
+                    OnChooseMirageDropDownChanged();
+                }
+                else if (isLabyrinthSelected)
+                {
+                    if (!TryApplyLabyrinthSelection(group, out string error))
+                    {
+                        MainManager.Instance.WindowConfigMessage(error, null);
+                        return;
+                    }
+                }
                 enemyId = specialEnemyid;
             }
             //selectedBossEnemyid = SettingData.currentTurn == 1 ? guildEnemyData.enemyIds_1[SettingData.currentGuildEnemyNum] : guildEnemyData.enemyIds_2[SettingData.currentGuildEnemyNum];
 
-            var group = SettingData.GetCurrentPlayerGroup();
-            group.selectedEnemyIDs = isGuildBoss ? enemyId : specialEnemyid;
+            if (!isLabyrinthSelected)
+            {
+                // 防止切换到其他 Boss 后，旧的黎明界任务上下文仍被带入战斗或远程模拟。
+                ClearLabyrinthSelection(group);
+            }
+
+            group.selectedEnemyIDs = toggles_ChooseType[0].isOn ? enemyId : specialEnemyid;
             group.isSpecialBoss = false;//!isGuildBoss;
+            group.talentQuestMap = dropdowns_ChooseTalentQuestBoss[0].value;
+            group.talentQuestArea = dropdowns_ChooseTalentQuestBoss[1].value;
+            group.talentQuestIndex = dropdowns_ChooseTalentQuestBoss[2].value;
+            group.abyssMonth = dropdowns_ChooseAbyssBoss[0].value;
+            group.abyssEnemyNum = dropdowns_ChooseAbyssBoss[1].value;
+            group.abyssTurn = dropdowns_ChooseAbyssBoss[2].value;
+            group.dungeonMonth = dropdowns_ChooseSecretDungeonBoss[0].value;
+            group.dungeonDay = dropdowns_ChooseSecretDungeonBoss[1].value;
+            group.dungeonFloor = dropdowns_ChooseSecretDungeonBoss[2].value;
+            group.mirageArea = dropdowns_ChooseMirageBoss[0].value;
+            group.mirageFloor = dropdowns_ChooseMirageBoss[1].value;
             //group.specialBossID = specialEnemyid;
             //group.specialInputValue = specialInputValue;
             group.useLogBarrierNew = GuildPlayerGroupData.LogBarrierType.FullBarrier; // (GuildPlayerGroupData.LogBarrierType)dropdowns_ChooseBoss[4].value;
+            int specialEnemyWaveGroupId = GetSpecialEnemyWaveGroupId(group.selectedEnemyIDs);
+            group.waveGroupId = specialEnemyWaveGroupId != 0 ? specialEnemyWaveGroupId
+                : IsTalentQuestBoss || IsAbyssBoss || IsDungeonBoss || IsMirageBoss || IsLabyrinthBoss ? WaveGroupId : 0;
+            WaveGroupId = group.waveGroupId;
             SaveDataToJson();
             Refresh();
+        }
+        private static Sprite GetBossSprite(EnemyData enemyData)
+        {
+            if (enemyData?.detailData == null)
+                return null;
+
+            int prefabId = enemyData.detailData.prefab_id;
+            if (enemyData.detailData.visual_change_flag == 1)
+            {
+                int upgradedIconId = prefabId + (enemyData.rarity > 5 ? 60 : 30);
+                var upgradedSprite = ABExTool.GetSprites(ABExTool.SpriteType.角色图标, upgradedIconId);
+                if (upgradedSprite != null)
+                    return upgradedSprite;
+            }
+            return ABExTool.GetSprites(ABExTool.SpriteType.角色图标, prefabId);
+        }
+        private void SetBossImages(int[] enemyIds, Dictionary<int, EnemyData> enemyDataDic)
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                if (i < enemyIds.Length)
+                {
+                    var enemyData = enemyDataDic[enemyIds[i]];
+                    int iconId = enemyData?.detailData?.prefab_id ?? 0;
+                    if (iconId > 0)
+                    {
+                        if (enemyData.detailData.visual_change_flag == 1)
+                        {
+                            int upgradedIconId = iconId + (enemyData.rarity > 5 ? 60 : 30);
+                            var upgraded = ABExTool.GetSprites(ABExTool.SpriteType.角色图标, upgradedIconId);
+                            if (upgraded != null)
+                                ABExTool.SetSprite(bossImage_ChooseBoss[i], upgraded);
+                            else
+                                ABExTool.SetSprite(bossImage_ChooseBoss[i], ABExTool.SpriteType.角色图标, iconId);
+                        }
+                        else
+                            ABExTool.SetSprite(bossImage_ChooseBoss[i], ABExTool.SpriteType.角色图标, iconId);
+                    }
+                    else
+                        ABExTool.SetSprite(bossImage_ChooseBoss[i], (Sprite)null);
+                    bossImage_ChooseBoss[i].SetActive(i <= enemyIds.Length);
+                }
+                else
+                {
+                    bossImage_ChooseBoss[i].SetActive(false);
+                }
+            }
         }
         public int GetGuildBossID(int clanBattleID, int num, int turn)
         {
@@ -530,8 +1629,21 @@ namespace PCRCaculator.Guild
         public void StartCalButton() => StartCalButton(false);
         public void ReStartCalButton() => ReStartCalButton(false);
 
+        private bool CheckBattlePlayerSelection()
+        {
+            var players = SettingData.GetCurrentPlayerData()?.playrCharacters;
+            if (players != null && players.Count > 0)
+                return true;
+
+            MainManager.Instance.WindowConfigMessage("请至少选择一名我方角色后再开始战斗。", null);
+            return false;
+        }
         private void ReStartCalButton(bool skipping)
         {
+            if (!CheckBattlePlayerSelection())
+                return;
+
+            var group = SyncSequenceUBToggleToSetting();
             SaveDataToJson();
             GuildBattleData battleData = new GuildBattleData();
             battleData.skipping = skipping;
@@ -560,19 +1672,18 @@ namespace PCRCaculator.Guild
                 }
                 battleData.enemyData.Add(enemyData);
             }
-            battleData.UBExecTimeList = SettingData.GetCurrentPlayerGroup().UBExecTimeData;
-            battleData.SemanUBExecTimeList = SettingData.GetCurrentPlayerGroup().SemanUBExecTimeData;
+            battleData.UBExecTimeList = group.UBExecTimeData;
+            battleData.SemanUBExecTimeList = group.SemanUBExecTimeData;
+            battleData.SemanUBSequenceData = group.useSequenceUB ? group.SemanUBSequenceData : null;
+            battleData.useSequenceUB = group.useSequenceUB;
             battleData.SettingData = SettingData;
             MainManager.Instance.guildBattleData = battleData;
             MyGameCtrl.Instance.ReStart();
         }
 
-        private void StartCalButton(bool skipping)
+        public GuildBattleData GetBattleData(bool skipping)
         {
-            /*if (!CheckDataIsReady(SettingData..currentGuildMonth))
-            {
-                return;
-            }*/
+            var group = SyncSequenceUBToggleToSetting();
             SaveDataToJson();
             GuildBattleData battleData = new GuildBattleData();
             battleData.skipping = skipping;
@@ -581,7 +1692,7 @@ namespace PCRCaculator.Guild
             foreach (var selectedBossEnemyid in selectedBossEnemyids)
             {
                 EnemyData enemyData = GetEnemyDataByID(selectedBossEnemyid);
-                if(EnemyMPartsDic.TryGetValue(enemyData.enemy_id,out var value))
+                if (EnemyMPartsDic.TryGetValue(enemyData.enemy_id, out var value))
                 {
                     battleData.mParts = value;
                     battleData.MPartsDataDic = new Dictionary<int, EnemyData>();
@@ -589,7 +1700,7 @@ namespace PCRCaculator.Guild
                     {
                         if (a != 0)
                         {
-                            battleData.MPartsDataDic.Add(a, GetEnemyDataByID(a));                        
+                            battleData.MPartsDataDic.Add(a, GetEnemyDataByID(a));
                         }
                     };
                     action(value.child_enemy_parameter_1);
@@ -601,18 +1712,41 @@ namespace PCRCaculator.Guild
                 }
                 battleData.enemyData.Add(enemyData);
             }
-            battleData.UBExecTimeList = SettingData.GetCurrentPlayerGroup().UBExecTimeData;
-            battleData.SemanUBExecTimeList = SettingData.GetCurrentPlayerGroup().SemanUBExecTimeData;
+            battleData.UBExecTimeList = group.UBExecTimeData;
+            battleData.SemanUBExecTimeList = group.SemanUBExecTimeData;
+            battleData.SemanUBSequenceData = group.useSequenceUB ? group.SemanUBSequenceData : null;
+            battleData.useSequenceUB = group.useSequenceUB;
             battleData.isAutoMode = AutoModeToggle.isOn;
             battleData.isSetMode = SetModeToggle.isOn;
             battleData.isSemanMode = SemanModeToggle.isOn;
             battleData.stopFrame = int.TryParse(SettingInputs[8].text, out var val) ? val : -1;
             battleData.SettingData = SettingData;
-            MainManager.Instance.ChangeSceneToBalttle(battleData);
+            return battleData;
         }
-        private EnemyData GetEnemyDataByID(int enemy_id)
+        private void StartCalButton(bool skipping)
         {
-            return SettingData.changedEnemyDataDic.TryGetValue(enemy_id, out EnemyData data) ? data : EnemyDataDic[enemy_id];
+            if (!CheckBattlePlayerSelection())
+                return;
+
+            /*if (!CheckDataIsReady(SettingData..currentGuildMonth))
+            {
+                return;
+            }*/
+            MainManager.Instance.ChangeSceneToBalttle(GetBattleData(skipping));
+        }
+        public EnemyData GetEnemyDataByID(int enemy_id, int boss_id = -1)
+        {
+            bool isTalentQuestBoss = boss_id == -1 ? IsTalentQuestBoss : IsTalentQuestBossId(boss_id);
+            bool isAbyssBoss = boss_id == -1 ? IsAbyssBoss : IsAbyssBossId(boss_id);
+            bool isMirageBoss = boss_id == -1 ? IsMirageBoss : IsMirageBossId(boss_id);
+
+            return SettingData.changedEnemyDataDic.TryGetValue(enemy_id, out EnemyData data) ? data :
+                   isTalentQuestBoss ? TalentQuestEnemyParameterDic[enemy_id] :
+                   isAbyssBoss ? AbyssEnemyParameterDic[enemy_id] :
+                   LabyrinthEnemyParameterDic.ContainsKey(enemy_id) ? LabyrinthEnemyParameterDic[enemy_id] :
+                   isMirageBoss ? MirageEnemyParameterDic[enemy_id] :
+                   TowerEnemyParameterDic.ContainsKey(enemy_id) ? TowerEnemyParameterDic[enemy_id] :
+                   EnemyDataDic[enemy_id];
         }
         /*private bool CheckDataIsReady(int month)
         {
@@ -630,18 +1764,48 @@ namespace PCRCaculator.Guild
             }
             RefreshCharacterGroupToggle();
             CreateMonthDropDown();
-
             var data = SettingData.GetCurrentPlayerGroup();
+            if (MirageWaveGroupDataDic == null || MirageWaveGroupDataDic.Count == 0)
+            {
+                toggles_ChooseType[4].SetActive(false);
+            }
+            UpdateMirageAreaDropdownOptions();
             SetChooseBossDropDown(data.currentGuildMonth);
             //dropdowns_ChooseBoss[2].value = data.currentGuildMonth >= 1000 ? data.currentGuildMonth - 1000 : (data.currentGuildMonth + 1) % 12;
             dropdowns_ChooseBoss[0].value = data.currentGuildEnemyNum;
             dropdowns_ChooseBoss[1].value = data.currentTurn - 1;
             dropdowns_ChooseBoss[4].value = (int)data.useLogBarrierNew;
+            dropdowns_ChooseTalentQuestBoss[0].value = data.talentQuestMap;
+            dropdowns_ChooseTalentQuestBoss[1].value = data.talentQuestArea;
+            dropdowns_ChooseTalentQuestBoss[2].value = data.talentQuestIndex;
+            dropdowns_ChooseAbyssBoss[0].value = data.abyssMonth;
+            dropdowns_ChooseAbyssBoss[1].value = data.abyssEnemyNum;
+            dropdowns_ChooseAbyssBoss[2].value = data.abyssTurn;
+            dropdowns_ChooseSecretDungeonBoss[0].value = data.dungeonMonth;
+            dropdowns_ChooseSecretDungeonBoss[1].value = data.dungeonDay;
+            dropdowns_ChooseSecretDungeonBoss[2].value = data.dungeonFloor;
+            dropdowns_ChooseMirageBoss[0].value = data.mirageArea;
+            dropdowns_ChooseMirageBoss[1].value = data.mirageFloor;
             //toggles_ChooseBoss.isOn = SettingData.isViolent;
             if (data.isViolent)
                 toggles_ChooseBoss[0].isOn = true;
-            else 
+            else
                 toggles_ChooseBoss[1].isOn = true;
+            switch (BossType)
+            {
+                case 8:
+                    toggles_ChooseType[1].isOn = true;
+                    break;
+                case 9:
+                    toggles_ChooseType[2].isOn = true;
+                    break;
+                case 5:
+                    toggles_ChooseType[3].isOn = true;
+                    break;
+                case 7:
+                    toggles_ChooseType[4].isOn = true;
+                    break;
+            }
             //FinishChooseBossButton();
             calSlider.value = (int)(Math.Log(SettingData.calSpeed, 2) + 3);
             if (data.timeLineData == null)
@@ -664,6 +1828,8 @@ namespace PCRCaculator.Guild
             AutoModeToggle.isOn = data.useAutoMode;
             SetModeToggle.isOn = data.useSetMode;
             SemanModeToggle.isOn = data.useSemanMode;
+            if (SequenceUBToggle != null)
+                SequenceUBToggle.isOn = data.useSequenceUB;
             isInit = false;
         }
         private void RefreshCharacterGroupToggle()
@@ -680,6 +1846,118 @@ namespace PCRCaculator.Guild
             characterGroupToggles[toggleIdx].isOn = true;
             characterGroupPageText.text = "" + currentPage;
         }
+        private void SetBattleEffectPictures()
+        {
+            // 计算quest_id值
+            int questId = WaveGroupId / 10;
+
+            // 从数据表中找到匹配quest_id的数据
+            List<object> battleEffects = new List<object>();
+            string atlasName = "AtlasTalentQuest";
+            if (IsTalentQuestBoss)
+            {
+                battleEffects = MainManager.Instance.TalentQuestBattleEffectDic
+                    .Values
+                    .Where(x => x.quest_id == questId)
+                    .OrderBy(x => x.id)
+                    .Cast<object>()
+                    .ToList();
+            }
+            else if (IsAbyssBoss)
+            {
+                battleEffects = MainManager.Instance.AbyssBattleEffectDic
+                    .Values
+                    .Where(x => x.quest_id == questId)
+                    .OrderBy(x => x.id)
+                    .Cast<object>()
+                    .ToList();
+            }
+            else if (IsMirageBoss)
+            {
+                battleEffects = MainManager.Instance.MirageBattleEffectDic
+                    .Values
+                    .Where(x => x.quest_id == questId)
+                    .OrderBy(x => x.id)
+                    .Cast<object>()
+                    .ToList();
+            }
+            else if (IsLabyrinthBoss)
+            {
+                atlasName = "AtlasLabyrinthBattleEffect";
+                int difficulty = SettingData.GetCurrentPlayerGroup().labyrinthDifficulty;
+                battleEffects = MainManager.Instance.LabyrinthDifficultyEffectDic
+                    .Values
+                    .Where(x => x.difficulty == difficulty)
+                    .OrderBy(x => x.id)
+                    .Cast<object>()
+                    .ToList();
+            }
+
+            // 加载精灵图集
+            var sprites = Resources.LoadAll<Sprite>(atlasName)
+                .ToDictionary(x => x.name, x => x);
+
+            // 按顺序设置TalentQuestBattleEffectPictures的图片
+            for (int i = 0; i < TalentQuestBattleEffectPictures.Count; i++)
+            {
+                if (i < battleEffects.Count)
+                {
+                    var effectData = battleEffects[i];
+                    var iconProperty = effectData.GetType().GetProperty("icon_name");
+                    string iconName = iconProperty?.GetValue(effectData)?.ToString();
+
+                    if (!string.IsNullOrEmpty(iconName) && sprites.ContainsKey(iconName))
+                    {
+                        TalentQuestBattleEffectPictures[i].sprite = sprites[iconName];
+                        TalentQuestBattleEffectPictures[i].gameObject.SetActive(true);
+                    }
+                    else
+                    {
+                        TalentQuestBattleEffectPictures[i].gameObject.SetActive(false);
+                    }
+                }
+                else
+                {
+                    TalentQuestBattleEffectPictures[i].gameObject.SetActive(false);
+                }
+            }
+        }
+        public void UpdateTooglesChooseType()
+        {
+            if (IsLabyrinthBoss)
+            {
+                if (toggles_ChooseType.Count > 5)
+                {
+                    toggles_ChooseType[5].isOn = true;
+                    RestoreLabyrinthDropdownSelection(SettingData.GetCurrentPlayerGroup());
+                }
+                return;
+            }
+
+            switch (BossType)
+            {
+                case 8:
+                    toggles_ChooseType[1].isOn = true;
+                    OnChooseTalentQuestDropDownChanged();
+                    break;
+                case 9:
+                    toggles_ChooseType[2].isOn = true;
+                    OnChooseAbyssDropDownChanged();
+                    break;
+                case 5:
+                    toggles_ChooseType[3].isOn = true;
+                    OnChooseSecretDungeonDropDownChanged();
+                    break;
+                case 7:
+                    toggles_ChooseType[4].isOn = true;
+                    OnChooseMirageDropDownChanged();
+                    break;
+                default:
+                    toggles_ChooseType[0].isOn = true;
+                    OnChooseBossDropDownChanged();
+                    break;
+            }
+        }
         private void Refresh()
         {
             var data = SettingData.GetCurrentPlayerGroup();
@@ -688,6 +1966,9 @@ namespace PCRCaculator.Guild
             {
                 playerData = SettingData.addedPlayerDatas[SettingData.currentPlayerGroupNum];
             }*/
+            UpdateTooglesChooseType();
+            
+            MainManager.Instance.TeamEnhanceData.LoadFromPlayerSetting();
             characterGroupNameText.text = playerData.playerName;
             for (int i = 0; i < 5; i++)
             {
@@ -697,72 +1978,166 @@ namespace PCRCaculator.Guild
                     charactersUI[i].SetButton(playerData.playrCharacters[i]);
                     if (data.UBExecTimeData?.Count > i)
                         UnitUBTimes[i].SetUBTimes(data.UBExecTimeData[i]);
+                    else
+                        UnitUBTimes[i].SetUBTimes(new List<float>());
                     if (data.SemanUBExecTimeData?.Count > i)
                         UnitUBTimes[i].SetSemanUBTimes(data.SemanUBExecTimeData[i]);
+                    else
+                        UnitUBTimes[i].SetSemanUBTimes(new List<int>());
+                    TalentTexts[i].text = playerData.playrCharacters[i].TalentLevelDescribe();
+                    RoleMasteryTexts[i].text = playerData.playrCharacters[i].RoleMasteryDescribe();
                 }
                 else
                 {
                     charactersUI[i].SetButton(0);
                     UnitUBTimes[i].SetUBTimes(new List<float>());
                     UnitUBTimes[i].SetSemanUBTimes(new List<int>());
+                    TalentTexts[i].text = "无";
+                    RoleMasteryTexts[i].text = "无";
                 }
             }
+            UnitUBTimes[5].SetSemanMode(data.useSemanMode);
             if (data.UBExecTimeData?.Count >= 6)
                 UnitUBTimes[5].SetUBTimes(data.UBExecTimeData[5]);
-            if (data.SemanUBExecTimeData?.Count >= 6) 
+            else
+                UnitUBTimes[5].SetUBTimes(new List<float>());
+            if (data.SemanUBExecTimeData?.Count >= 6)
                 UnitUBTimes[5].SetSemanUBTimes(data.SemanUBExecTimeData[5]);
+            else
+                UnitUBTimes[5].SetSemanUBTimes(new List<int>());
             AutoModeToggle.isOn = data.useAutoMode;
             SetModeToggle.isOn = data.useSetMode;
             SemanModeToggle.isOn = data.useSemanMode;
+            if (SequenceUBToggle != null)
+                SequenceUBToggle.isOn = data.useSequenceUB;
+            RefreshSequenceUBInput(true);
             timeLineTexts[0].text = data.timeLineData.DataName;
             timeLineTexts[1].text = data.timeLineData.GetDescribe();
-
-            var group = SettingData.GetCurrentPlayerGroup();
+            if (IsTalentQuestBoss)
+            {
+                dropdowns_ChooseTalentQuestBoss[0].value = data.talentQuestMap;
+                dropdowns_ChooseTalentQuestBoss[1].value = data.talentQuestArea;
+                dropdowns_ChooseTalentQuestBoss[2].value = data.talentQuestIndex;
+            }
+            else if (IsAbyssBoss)
+            {
+                dropdowns_ChooseAbyssBoss[0].value = data.abyssMonth;
+                dropdowns_ChooseAbyssBoss[1].value = data.abyssEnemyNum;
+                dropdowns_ChooseAbyssBoss[2].value = data.abyssTurn;
+            }
+            else if (IsDungeonBoss)
+            {
+                dropdowns_ChooseSecretDungeonBoss[0].value = data.dungeonMonth;
+                dropdowns_ChooseSecretDungeonBoss[1].value = data.dungeonDay;
+                dropdowns_ChooseSecretDungeonBoss[2].value = data.dungeonFloor;
+            }
+            else if (IsMirageBoss)
+            {
+                dropdowns_ChooseMirageBoss[0].value = data.mirageArea;
+                dropdowns_ChooseMirageBoss[1].value = data.mirageFloor;
+            }
+            int specialEnemyWaveGroupId = GetSpecialEnemyWaveGroupId(data.selectedEnemyIDs);
+            if (specialEnemyWaveGroupId != 0)
+            {
+                data.waveGroupId = specialEnemyWaveGroupId;
+                WaveGroupId = specialEnemyWaveGroupId;
+            }
+            else if (IsTalentQuestBoss || IsAbyssBoss || IsDungeonBoss || IsMirageBoss || IsLabyrinthBoss)
+            {
+                data.waveGroupId = data.waveGroupId == 0 ? WaveGroupId : data.waveGroupId;
+                WaveGroupId = data.waveGroupId;
+            }
+            else
+            {
+                data.waveGroupId = 0;
+                WaveGroupId = 0;
+            }
+            TalentTexts[5].text = "属性技能：" + GetFinalTalentSkillNodeDescription();
+            TalentTexts[6].text = "大师技能：" + GetFinalTeamSkillNodeDescription();
             if (data.currentGuildMonth < 1000) data.currentGuildMonth += 1024;
             if (data.currentGuildMonth < 1024) data.currentGuildMonth += 24;
 
             if (selectedBossEnemyids == null || selectedBossEnemyids.Length == 0 || selectedBossEnemyids[0] == 0)
-                data.selectedEnemyIDs = new []
+                data.selectedEnemyIDs = new[]
                     {GetGuildBossID(data.currentGuildMonth, data.currentGuildEnemyNum, data.currentTurn)};
             //string Path = "GuildEnemy/icon_unit_" + enemyDataDic[selectedBossEnemyid].unit_id;
             //bossPicture.sprite = MainManager.LoadSourceSprite(Path);
-            bossPicture.sprite = ABExTool.GetSprites(ABExTool.SpriteType.角色图标, EnemyDataDic[selectedBossEnemyids[0]].unit_id);
-            bossDetailTexts[0].text = group.isSpecialBoss ? "自定义": EnemyDataDic[selectedBossEnemyids[0]].name;
-            string str = "";
-            if (group.isSpecialBoss)
+            for (int i = 0; i < selectedBossEnemyids.Length && i < BossPictures.Count; i++)
             {
-                str = "--";
-            }
-            else
-            {
-                switch (group.currentTurn)
+                if (selectedBossEnemyids[i] > 0)
                 {
-                    case 1:
-                        str = "一阶段";
-                        break;
-                    case 2:
-                        str = "二阶段";
-                        break;
-                    case 3:
-                        str = "三阶段";
-                        break;
-                    case 4:
-                        str = "四阶段";
-                        break;
-                    case 5:
-                        str = "五阶段";
-                        break;
-
+                    EnemyData enemyParam = null;
+                    if (IsTalentQuestBoss && TalentQuestEnemyParameterDic != null && TalentQuestEnemyParameterDic.ContainsKey(selectedBossEnemyids[i]))
+                    {
+                        enemyParam = TalentQuestEnemyParameterDic[selectedBossEnemyids[i]];
+                    }
+                    else if (IsAbyssBoss && AbyssEnemyParameterDic != null && AbyssEnemyParameterDic.ContainsKey(selectedBossEnemyids[i]))
+                    {
+                        enemyParam = AbyssEnemyParameterDic[selectedBossEnemyids[i]];
+                    }
+                    else if (IsDungeonBoss && EnemyDataDic != null && EnemyDataDic.ContainsKey(selectedBossEnemyids[i]))
+                    {
+                        enemyParam = EnemyDataDic[selectedBossEnemyids[i]];
+                    }
+                    else if (IsMirageBoss && MirageEnemyParameterDic != null && MirageEnemyParameterDic.ContainsKey(selectedBossEnemyids[i]))
+                    {
+                        enemyParam = MirageEnemyParameterDic[selectedBossEnemyids[i]];
+                    }
+                    else if (IsLabyrinthBoss && LabyrinthEnemyParameterDic != null && LabyrinthEnemyParameterDic.ContainsKey(selectedBossEnemyids[i]))
+                    {
+                        enemyParam = LabyrinthEnemyParameterDic[selectedBossEnemyids[i]];
+                    }
+                    else if (TowerEnemyParameterDic != null && TowerEnemyParameterDic.ContainsKey(selectedBossEnemyids[i]))
+                    {
+                        enemyParam = TowerEnemyParameterDic[selectedBossEnemyids[i]];
+                    }
+                    else
+                    {
+                        enemyParam = EnemyDataDic[selectedBossEnemyids[i]];
+                    }
+                    int bossIconId = enemyParam?.detailData?.prefab_id ?? 0;
+                    if (bossIconId > 0)
+                    {
+                        if (enemyParam.detailData.visual_change_flag == 1)
+                        {
+                            int upgradedIconId = bossIconId + (enemyParam.rarity > 5 ? 60 : 30);
+                            var upgraded = ABExTool.GetSprites(ABExTool.SpriteType.角色图标, upgradedIconId);
+                            if (upgraded != null)
+                                ABExTool.SetSprite(BossPictures[i], upgraded);
+                            else
+                                ABExTool.SetSprite(BossPictures[i], ABExTool.SpriteType.角色图标, bossIconId);
+                        }
+                        else
+                            ABExTool.SetSprite(BossPictures[i], ABExTool.SpriteType.角色图标, bossIconId);
+                    }
+                    else
+                        ABExTool.SetSprite(BossPictures[i], (Sprite)null);
+                    BossPictures[i].gameObject.SetActive(true);
+                }
+                else
+                {
+                    BossPictures[i].gameObject.SetActive(false);
                 }
             }
-            bossDetailTexts[1].text = str;
-            if (group.currentGuildEnemyNum == 4 && toggles_ChooseBoss[0].isOn)
+            for (int i = selectedBossEnemyids.Length; i < BossPictures.Count; i++)
             {
-                group.isViolent = true;
+                BossPictures[i].gameObject.SetActive(false);
+            }
+            SetBattleEffectPictures();
+            if (relicButton != null)
+                relicButton.SetActive(IsLabyrinthBoss);
+            // else
+            // {
+            //     bossPicture.sprite = ABExTool.GetSprites(ABExTool.SpriteType.角色图标, EnemyDataDic[selectedBossEnemyids[0]].unit_id);
+            // }
+
+            if (data.currentGuildEnemyNum == 4 && toggles_ChooseBoss[0].isOn)
+            {
+                data.isViolent = true;
             }
             else
             {
-                group.isViolent = false;
+                data.isViolent = false;
             }
             // if (toggles_ChooseBoss[2].isOn)
             // {
@@ -774,7 +2149,7 @@ namespace PCRCaculator.Guild
             //     group.usePlayerSettingHP = false;
             //     group.playerSetingHP = 0;
             // }
-            if (data.playerSetingHP == 0) 
+            if (data.playerSetingHP == 0)
             {
                 currentHPinput.text = " " + GetEnemyDataByID(selectedBossEnemyids[0]).baseData.RealHp;
             }
@@ -782,14 +2157,72 @@ namespace PCRCaculator.Guild
             {
                 currentHPinput.text = " " + data.playerSetingHP;
             }
-            bossDetailTexts[2].text = group.isViolent ? "狂暴" : (group.usePlayerSettingHP ? "自定义HP" : "--");
-            bossDetailTexts[3].text = $"{guildMonthNames[(data.currentGuildMonth - 1000 + 11) % 12]}" + $"\n<size=10>({data.currentGuildMonth})</size>";
+            if (IsGuildBoss)
+            {
+                string des = "";
+                switch (data.currentTurn)
+                {
+                    case 1:
+                        des = "A";
+                        break;
+                    case 2:
+                        des = "B";
+                        break;
+                    case 3:
+                        des = "C";
+                        break;
+                    case 4:
+                        des = "D";
+                        break;
+                    case 5:
+                        des = "E";
+                        break;
+                }
+                des += $"{data.currentGuildEnemyNum + 1}";
+                BossText.text = $"{data.currentGuildMonth}期 {guildMonthNames[(data.currentGuildMonth - 1000 + 11) % 12]} {des} {EnemyDataDic[selectedBossEnemyids[0]].name}";
+            }
+            else if (IsTalentQuestBoss)
+            {
+                BossText.text = $"{dropdowns_ChooseTalentQuestBoss[0].options[dropdowns_ChooseTalentQuestBoss[0].value].text} {dropdowns_ChooseTalentQuestBoss[1].value + 1}-{dropdowns_ChooseTalentQuestBoss[2].value + 1}";
+            }
+            else if (IsAbyssBoss)
+            {
+                BossText.text = $"{dropdowns_ChooseAbyssBoss[0].options[dropdowns_ChooseAbyssBoss[0].value].text} {dropdowns_ChooseAbyssBoss[2].options[dropdowns_ChooseAbyssBoss[2].value].text}{dropdowns_ChooseAbyssBoss[1].value}";
+            }
+            else if (selectedBossEnemyids[0] / 100000 == 5020)
+            {
+                BossText.text = $"特别地下城 第{data.dungeonMonth + 1}期 D{data.dungeonDay + 1}-{data.dungeonFloor + 8}";
+            }
+            else if (IsMirageBoss)
+            {
+                BossText.text = $"{dropdowns_ChooseMirageBoss[0].options[dropdowns_ChooseMirageBoss[0].value].text} {dropdowns_ChooseMirageBoss[1].options[dropdowns_ChooseMirageBoss[1].value].text}";
+            }
+            else if (IsLabyrinthBoss)
+            {
+                string stageName = GetLabyrinthStageName(data.labyrinthBossType);
+                BossText.text = $"黎明界 难度{data.labyrinthDifficulty} 第{data.labyrinthFloor}层 {stageName}";
+            }
+            else if (data.isSpecialBoss)
+            {
+                BossText.text = "自定义";
+            }
             RandomSeed.text = "" + SettingData.GetCurrentRandomData().RandomSeed;
             UseFixedRandomSeed.isOn = SettingData.GetCurrentRandomData().UseFixedRandomSeed;
-            toggles_ChooseBoss[2].isOn = SettingData.GetCurrentPlayerGroup().usePlayerSettingHP;
+            usePlayerSettingHP.isOn = SettingData.GetCurrentPlayerGroup().usePlayerSettingHP;
+            UpdateWeaknessSprites();
+            if (selectedBossEnemyids[0] > 0)
+            {
+                GetTalentFormationBonusDescription();
+            }
         }
         private void RefreshCalcSettings_start()
         {
+            if (GuildLevelToggle != null)
+            {
+                GuildLevelToggle.SetIsOnWithoutNotify(MainManager.Instance.PlayerSetting.enableGuildLevelBonus);
+                GuildLevelToggle.onValueChanged.RemoveListener(OnGuildLevelToggleChanged);
+                GuildLevelToggle.onValueChanged.AddListener(OnGuildLevelToggleChanged);
+            }
             SettingSliders[0].value = SettingData.FPSforLogic / 10;
             SettingTexts[0].text = SettingData.FPSforLogic + "";
             SettingSliders[1].value = SettingData.FPSforAnimation / 10;
@@ -797,8 +2230,9 @@ namespace PCRCaculator.Guild
             SettingSliders[2].value = SettingData.UBTryingCount / 10 > 18 ? 19 : SettingData.UBTryingCount / 10;
             SettingTexts[2].text = SettingData.UBTryingCount + "";
             SettingToggles[0].isOn = SettingData.calcSpineAnimation;
-            SettingToggles[7].isOn = SettingData.isFavEnabled;
             SettingToggles[0].interactable = true; //SettingData.calSpeed == 1;
+            SemanSkillToggles[SettingData.SemanSkillOn].isOn = true;
+            SemanUBToggles[SettingData.SemanUBOn].isOn = true;
             /*SettingInputs[0].text = SettingData.RandomSeed + "";
             SettingToggles[2].isOn = SettingData.UseFixedRandomSeed;
             SettingToggles[3].isOn = SettingData.ForceNoCritical_player;
@@ -822,6 +2256,18 @@ namespace PCRCaculator.Guild
             SettingInputs[11].text = SettingData.dispFields;
             SettingInputs[12].text = SettingData.dispFields;
         }
+        private void OnGuildLevelToggleChanged(bool enabled)
+        {
+            MainManager.Instance.PlayerSetting.enableGuildLevelBonus = enabled;
+            MainManager.Instance.SavePlayerSetting();
+
+            var choosePanel = ChoosePannelManager.Instance;
+            if (choosePanel != null && choosePanel.settingBack != null && choosePanel.settingBack.activeInHierarchy)
+            {
+                choosePanel.RefreshSettingValues();
+            }
+        }
+
         public void RefreshCalcUI()
         {
             SettingTexts[0].text = (int)SettingSliders[0].value * 10 + "";
@@ -835,8 +2281,9 @@ namespace PCRCaculator.Guild
             SettingData.FPSforLogic = (int)SettingSliders[0].value * 10;
             SettingData.FPSforAnimation = (int)SettingSliders[1].value * 10;
             SettingData.calcSpineAnimation = SettingToggles[0].isOn;
-            SettingData.isFavEnabled = SettingToggles[7].isOn;
             SettingData.UBTryingCount = (int)SettingSliders[2].value > 18 ? 9999 : (int)SettingSliders[2].value * 10;
+            SettingData.SemanSkillOn = SemanSkillToggles.FindIndex(t => t.isOn);
+            SettingData.SemanUBOn = SemanUBToggles.FindIndex(t => t.isOn);
             //SettingData.UseFixedRandomSeed = SettingToggles[2].isOn;
             try
             {
@@ -870,7 +2317,7 @@ namespace PCRCaculator.Guild
             UnitCtrl.infoGetter = null;
             SaveDataToJson();
         }
-        private static void LoadAddedPlayerData()
+        public static void LoadAddedPlayerData()
         {
             try
             {
@@ -888,8 +2335,9 @@ namespace PCRCaculator.Guild
         public void OnToggleSwitched(){
             SettingData.GetCurrentPlayerGroup().useAutoMode = AutoModeToggle.isOn;
             SettingData.GetCurrentPlayerGroup().useSetMode = SetModeToggle.isOn;
+            SyncSequenceUBToggleToSetting();
             SaveDataToJson();
-    }
+        }
 
         public void ToggleSemanMode()
         {
@@ -898,6 +2346,77 @@ namespace PCRCaculator.Guild
             foreach(var ubTime in UnitUBTimes)
             {
                 ubTime.SetSemanMode(SemanModeToggle.isOn);
+            }
+            RefreshSequenceUBInput(true);
+        }
+
+        public void ToggleSequenceUB()
+        {
+            SyncSequenceUBToggleToSetting();
+            RefreshSequenceUBInput(true);
+            SaveDataToJson();
+        }
+
+        private GuildPlayerGroupData SyncSequenceUBToggleToSetting()
+        {
+            var group = SettingData.GetCurrentPlayerGroup();
+            if (group.SemanUBSequenceData == null)
+            {
+                group.SemanUBSequenceData = new List<int>();
+            }
+
+            if (SequenceUBToggle != null)
+            {
+                group.useSequenceUB = SequenceUBToggle.isOn;
+            }
+            return group;
+        }
+
+        private bool ShouldShowSequenceUBInput()
+        {
+            return SemanModeToggle != null &&
+                SemanModeToggle.isOn &&
+                SequenceUBToggle != null &&
+                SequenceUBToggle.isOn;
+        }
+
+        private void RefreshSequenceUBInput(bool loadSavedValue)
+        {
+            if (SequenceUBInput == null)
+            {
+                return;
+            }
+
+            var showInput = ShouldShowSequenceUBInput();
+            var group = showInput ? SyncSequenceUBToggleToSetting() : null;
+            SequenceUBInput.SetActive(showInput);
+            SequenceUBInput.interactable = showInput && isEditingUBTime;
+
+            if (showInput && loadSavedValue)
+            {
+                SequenceUBInput.text = group != null
+                    ? string.Join(" ", group.SemanUBSequenceData)
+                    : string.Empty;
+            }
+        }
+
+        private void SaveSequenceUBInput(GuildPlayerGroupData group)
+        {
+            if (group == null || !ShouldShowSequenceUBInput() || SequenceUBInput == null)
+            {
+                return;
+            }
+
+            if (group.SemanUBSequenceData == null)
+            {
+                group.SemanUBSequenceData = new List<int>();
+            }
+            group.SemanUBSequenceData.Clear();
+
+            var separators = new[] { '\n', '\r', ',', '，', ' ', '\t' };
+            foreach (var value in SequenceUBInput.text.Split(separators, StringSplitOptions.RemoveEmptyEntries))
+            {
+                group.SemanUBSequenceData.Add(int.Parse(value.Trim()));
             }
         }
 
@@ -914,12 +2433,13 @@ namespace PCRCaculator.Guild
             }
             UBTimeEditButtonText.text = isEditingUBTime ? "保存" : "修改";
             int idx = 0;
+            var group = SyncSequenceUBToggleToSetting();
             if (!isEditingUBTime && isButton)
             {
                 if (SemanModeToggle.isOn)
-                    SettingData.GetCurrentPlayerGroup().SemanUBExecTimeData.Clear();
+                    group.SemanUBExecTimeData.Clear();
                 else
-                    SettingData.GetCurrentPlayerGroup().UBExecTimeData.Clear();
+                    group.UBExecTimeData.Clear();
             }
             foreach (UBTime uBTime in UnitUBTimes)
             {
@@ -935,11 +2455,11 @@ namespace PCRCaculator.Guild
                     {
                         if (SemanModeToggle.isOn)
                         {
-                            SettingData.GetCurrentPlayerGroup().SemanUBExecTimeData.Add(uBTime.GetSemanUBTimes());
+                            group.SemanUBExecTimeData.Add(uBTime.GetSemanUBTimes());
                         }
                         else
                         {
-                            SettingData.GetCurrentPlayerGroup().UBExecTimeData.Add(uBTime.GetUBTimes());
+                            group.UBExecTimeData.Add(uBTime.GetUBTimes());
                         }
                     }
                 }
@@ -947,10 +2467,16 @@ namespace PCRCaculator.Guild
             }
             if(isButton && !isEditingUBTime)
             {
+                SaveSequenceUBInput(group);
+                RefreshSequenceUBInput(true);
                 // AutoModeToggle.interactable = false;
                 // SettingData.GetCurrentPlayerGroup().useAutoMode = AutoModeToggle.isOn;
                 // SettingData.GetCurrentPlayerGroup().useSetMode = SetModeToggle.isOn;
                 SaveDataToJson();
+            }
+            else
+            {
+                RefreshSequenceUBInput(isEditingUBTime);
             }
         }
         public void UBTimeHelpButton()
@@ -958,9 +2484,9 @@ namespace PCRCaculator.Guild
             string msg = "可以输入帧(>100)或秒(<90)\n帧从0开始到5400结束\n秒从90秒开始倒计时到0结束\n例如输入61.001保存则自动转成1860.001帧\nAuto和Set按钮为改变开场状态(非以前强制)";
             MainManager.Instance.WindowConfigMessage(msg, null);
         }
-        public void GuildBossDataEditButton()
+        public void GuildBossDataEditButton(int index)
         {
-            BossDataEditdr.SetData(selectedBossEnemyids[0]);
+            BossDataEditdr.SetData(selectedBossEnemyids[index]);
         }
         public void GuildExecTimeSettingButton(UnitData unitData)
         {
@@ -997,8 +2523,6 @@ namespace PCRCaculator.Guild
                 MainManager.Instance.WindowConfigMessage("无效的存档！" , null);
                 return;
             }
-            if (guildTimelineData.UBExecTime.Count == 5)
-                guildTimelineData.UBExecTime.Add(new List<float>());
             int currentNum = SettingData.currentPlayerGroupNum;
             //int guild_currentNum = guildTimelineData.currentSettingData.currentPlayerGroupNum;
             //SettingData.addedPlayerDatas[currentNum] = guildTimelineData.currentSettingData.addedPlayerDatas[guild_currentNum];
@@ -1130,6 +2654,7 @@ namespace PCRCaculator.Guild
         }
         public void SwitchScene()
         {
+            MainManager.Instance.IsGuildBattle = false;
             SceneManager.LoadScene("BeginScene");
         }
         public void CopyButon()
@@ -1199,18 +2724,98 @@ namespace PCRCaculator.Guild
                 EnemyDataDic.Add(666667, enemyData2);
             }
         }
+
+        public AutoCalculate autoCalculate;
+
         public void OpenAutoCalculatePage()
         {
             GameObject a = Instantiate(autoCalculatePagePrefab);
             a.transform.SetParent(BaseBackManager.Instance.latestUIback.transform, false);
-            AutoCalculate autoCalculate = a.GetComponent<AutoCalculate>();
+            autoCalculate = a.GetComponent<AutoCalculate>();
             autoCalculate.Init(MainManager.Instance.AutoCalculatorData);
         }
+
         public void StartAutoCalculate()
         {
             // StartCoroutine(AutoCalculate());
             StartCalButton(true);
         }
+
+        public static RemoteSimulator simulator;
+
+        public static void CancelRemoteCalculation()
+        {
+            var task = simulator;
+            simulator = null;
+            task?.Dispose();
+            if (task != null && MainManager.Instance != null)
+                MainManager.Instance.AutoCalculatorData.isCalculating = false;
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this)
+                CancelRemoteCalculation();
+        }
+
+        private void OnApplicationQuit()
+        {
+            CancelRemoteCalculation();
+        }
+
+        private IEnumerator WaitRemoteCalculation(RemoteSimulator task, AutoCalculatorData data)
+        {
+            const int EXEC_ONCE = 10;
+            try
+            {
+                while (simulator == task && !data.isFinish)
+                {
+                    while (data.isPaues && simulator == task && !data.isFinish)
+                        yield return null;
+                    if (simulator != task || data.isFinish)
+                        yield break;
+                    var request = task.Simulate(Math.Min(EXEC_ONCE, data.execTime - data.execedTime));
+                    while (!request.IsCompleted && simulator == task && !data.isFinish)
+                        yield return null;
+                    if (simulator != task || data.isCanceled)
+                        yield break;
+                    if (request.IsFaulted || request.IsCanceled)
+                    {
+                        data.isCanceled = true;
+                        MainManager.Instance.WindowMessage("脱机跑批失败：" +
+                            (request.Exception == null ? "请求已取消。" : request.Exception.GetBaseException().Message));
+                        yield break;
+                    }
+                    var results = request.Result;
+                    var failed = results.FirstOrDefault(item => item == null || !item.Success || item.OnceResult == null);
+                    if (results.Length == 0 || results.Any(item => item == null || !item.Success || item.OnceResult == null))
+                    {
+                        data.isCanceled = true;
+                        MainManager.Instance.WindowMessage("脱机跑批失败：" + (failed?.Message ?? "未返回跑批结果。"));
+                        yield break;
+                    }
+                    foreach (var item in results)
+                    {
+                        item.OnceResult.id = data.resultDatas.Count;
+                        data.resultDatas.Add(item.OnceResult);
+                    }
+                    if (autoCalculate != null)
+                        autoCalculate.Init(data);
+                }
+            }
+            finally
+            {
+                task.Dispose();
+                if (simulator == task)
+                {
+                    simulator = null;
+                    data.isCalculating = false;
+                    if (autoCalculate != null)
+                        autoCalculate.Init(data);
+                }
+            }
+        }
+
         public void StartAutoCalculateByButton(int time)
         {
             if (time <= 1)
@@ -1218,10 +2823,30 @@ namespace PCRCaculator.Guild
                 MainManager.Instance.WindowConfigMessage("输入错误！", null);
                 return;
             }
-            MainManager.Instance.AutoCalculatorData.Reset();
-            MainManager.Instance.AutoCalculatorData.execTime = time;
-            MainManager.Instance.AutoCalculatorData.isCalculating = true;
-            StartAutoCalculate();
+            CancelRemoteCalculation();
+            var data = MainManager.Instance.AutoCalculatorData;
+            data.Reset();
+            data.execTime = time;
+            data.isCalculating = true;
+            if (data.useRemote)
+            {
+                try
+                {
+                    simulator = new RemoteSimulator();
+                    simulator.CreateRequest();
+                    this.StartCoroutine(WaitRemoteCalculation(simulator, data));
+                }
+                catch (Exception error)
+                {
+                    CancelRemoteCalculation();
+                    data.isCalculating = false;
+                    MainManager.Instance.WindowMessage("脱机跑批失败：" + error.GetBaseException().Message);
+                }
+            }
+            else
+            {
+                StartAutoCalculate();
+            }
         }
         // private IEnumerator AutoCalculate()
         // {
@@ -1275,13 +2900,13 @@ namespace PCRCaculator.Guild
         }
 
         //显示BOSS详细数据
-        public void BossImageButton()
+        public void BossImageButton(int index = 0)
         {
             string detailstr = "    请选择BOSS!";
-            EnemyData enemyData = GetEnemyDataByID(selectedBossEnemyids[0]);
+            EnemyData enemyData = GetEnemyDataByID(selectedBossEnemyids[index]);
             if (enemyData != null)
             {
-                detailstr = $"  {enemyData.detailData.unit_name}({selectedBossEnemyids[0]})/({enemyData.detailData.unit_id})\n";
+                detailstr = $"  {enemyData.detailData.unit_name}({selectedBossEnemyids[index]})/({enemyData.detailData.unit_id})\n";
                 detailstr += $" HP：{enemyData.baseData.RealHp}\n";
                 detailstr += $" ATK：{enemyData.baseData.Atk}\n";
                 detailstr += $" MGSTR：{enemyData.baseData.Magic_str}\n";
@@ -1304,28 +2929,46 @@ namespace PCRCaculator.Guild
                 }
                 //int skID = enemyData.skillData.UB;
                 //int skLV = enemyData.union_burst_level;
-                Action<int, int,string> action = (skID, skLV,str) =>
+                Action<int, int, string> action = (skID, skLV, str) =>
                  {
                      detailstr += $" {str}:\n {skID}({skLV})\n";
-                     SkillData sk = MainManager.Instance.SkillDataDic[skID];
-                     detailstr += $" {sk.GetSkillDetailsEnemy(skLV, Math.Max(enemyData.baseData.Atk, enemyData.baseData.Magic_str))}\n";
+                     if (MainManager.Instance.SkillDataDic.TryGetValue(skID, out SkillData sk))
+                     {
+                         detailstr += $" {sk.GetSkillDetailsEnemy(skLV, Math.Max(enemyData.baseData.Atk, enemyData.baseData.Magic_str))}\n";
+                     }
                  };
-                action(enemyData.skillData.UB, enemyData.union_burst_level,"UB");
-                for(int i = 0; i < enemyData.main_skill_lvs.Count; i++)
+                if (enemyData.detailData.visual_change_flag == 1)
                 {
-                    int skID = enemyData.skillData.MainSkills[i];
-                    int skLV = enemyData.main_skill_lvs[i];
-                    if(skID>0 && skLV > 0)
+                    int rarity = enemyData.rarity;
+                    int UnitEquip = enemyData.unique_equipment_flag_1;
+                    action(rarity == 6 ? enemyData.skillData.raw_data.union_burst_evolution : enemyData.skillData.raw_data.union_burst, enemyData.level, rarity == 6 ? "UB+" : "UB");
+                    action(UnitEquip >= 1 ? enemyData.skillData.raw_data.main_skill_evolution_1 : enemyData.skillData.raw_data.main_skill_1, enemyData.level, UnitEquip >= 1 ? "SK1+" : "SK1");
+                    action(UnitEquip >= 2 ? enemyData.skillData.raw_data.main_skill_evolution_2 : enemyData.skillData.raw_data.main_skill_2, enemyData.level, UnitEquip >= 2 ? "SK2+" : "SK2");
+                    action(rarity >= 5 ? enemyData.skillData.raw_data.ex_skill_evolution_1 : enemyData.skillData.raw_data.ex_skill_1, enemyData.level, rarity >= 5 ? "EX+" : "EX");
+                    if (enemyData.skillData.raw_data.sp_skill_1 > 0)
                     {
-                        action(skID, skLV,$"技能{i+1}");
+                        action(enemyData.skillData.raw_data.sp_skill_1, enemyData.level, $"SP");
                     }
                 }
-
+                else
+                {
+                    action(enemyData.skillData.UB, enemyData.union_burst_level, "UB");
+                    for (int i = 0; i < enemyData.main_skill_lvs.Count; i++)
+                    {
+                        int skID = enemyData.skillData.MainSkills[i];
+                        int skLV = enemyData.main_skill_lvs[i];
+                        if (skID > 0 && skLV > 0)
+                        {
+                            action(skID, skLV, $"技能{i + 1}");
+                        }
+                    }
+                }
             }
 
 
             GameObject a = Instantiate(bossDetailPrefab, BaseBackManager.Instance.latestUIback.transform);
             a.GetComponent<ShowTextUI>().Set(detailstr);
+            a.GetComponent<ShowTextUI>().index = index;
         }
 
 
@@ -1344,6 +2987,7 @@ namespace PCRCaculator.Guild
 
         IEnumerator DownSprite(string url)
         {
+#if UNITY_5_3_OR_NEWER
             var uri = new System.Uri(Path.Combine(url));
             UnityWebRequest www = UnityWebRequest.Get(uri);
             DownloadHandlerTexture texDl = new DownloadHandlerTexture(true);
@@ -1362,6 +3006,9 @@ namespace PCRCaculator.Guild
                 Sprite sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
                 backgroundImage.sprite = sprite;
             }
+#else
+            yield return null;
+#endif
         }
         public void SelectImage()
         {
@@ -1415,9 +3062,291 @@ namespace PCRCaculator.Guild
         {
             SettingData.GetCurrentRandomData().RandomSeed = int.Parse(RandomSeed.text);
             SettingData.GetCurrentRandomData().UseFixedRandomSeed = UseFixedRandomSeed.isOn;
-            SettingData.GetCurrentPlayerGroup().playerSetingHP = int.Parse(currentHPinput.text);
-            SettingData.GetCurrentPlayerGroup().usePlayerSettingHP = toggles_ChooseBoss[2].isOn;
+            SettingData.GetCurrentPlayerGroup().playerSetingHP = long.Parse(currentHPinput.text);
+            SettingData.GetCurrentPlayerGroup().usePlayerSettingHP = usePlayerSettingHP.isOn;
             SaveDataToJson();
+        }
+        private void UpdateWeaknessSprites()
+        {
+            int currentBossId = selectedBossEnemyids[0];
+
+            if (MainManager.Instance.WeaknessDic.TryGetValue(currentBossId, out int[] weaknessValues))
+            {
+                int spriteIndex = 0;
+
+                for (int i = 0; i < 5 && spriteIndex < 5; i++)
+                {
+                    int value = weaknessValues[i];
+
+                    if (value > 100)
+                    {
+                        WeaknessSprites[spriteIndex].sprite = TalentSprites[i];
+                        WeaknessSprites[spriteIndex].gameObject.SetActive(true); 
+                        spriteIndex++;
+                    }
+                }
+
+                for (int i = spriteIndex; i < WeaknessSprites.Count; i++)
+                {
+                    WeaknessSprites[i].gameObject.SetActive(false);
+                }
+            }
+            else
+            {
+                foreach (var weaknessSprite in WeaknessSprites)
+                {
+                    weaknessSprite.gameObject.SetActive(false);
+                }
+            }
+        }
+        public string GetTalentLevelDescription()
+        {
+            // var talentLevel = SettingData.GetCurrentPlayerGroup().talentLevel;
+#if ENABLE_THREADING
+            var talentLevel = MainManager.Instance.TeamEnhanceData.talentLevelParameter;
+#else
+            var talentLevel = MainManager.Instance.teamEnhanceData.talentLevelParameter;
+#endif
+            string description = $"{TalentNames[0]}{talentLevel.GetValueOrDefault(1, 0)}，" +
+                               $"{TalentNames[1]}{talentLevel.GetValueOrDefault(2, 0)}，" +
+                               $"{TalentNames[2]}{talentLevel.GetValueOrDefault(3, 0)}，" +
+                               $"{TalentNames[3]}{talentLevel.GetValueOrDefault(4, 0)}，" +
+                               $"{TalentNames[4]}{talentLevel.GetValueOrDefault(5, 0)}";
+
+            return description;
+        }
+        public string GetFinalTalentSkillNodeDescription()
+        {
+            var talentSkill = SettingData.GetCurrentPlayerGroup().talentSkill;
+            var nodeChildrenDict = new Dictionary<int, List<int>>();
+            var NodeDataDict = MainManager.Instance.TalentSkillNodeDic;
+            foreach (var node in NodeDataDict.Values)
+            {
+                if (node.node_id > 0)
+                    nodeChildrenDict[node.node_id] = new List<int>();
+            }
+
+            foreach (var node in NodeDataDict.Values)
+            {
+                if (node.node_id == 0) continue;
+
+                foreach (int parentId in node.pre_node_ids)
+                {
+                    if (parentId > 0 && nodeChildrenDict.ContainsKey(parentId))
+                        nodeChildrenDict[parentId].Add(node.node_id);
+                }
+            }
+            // 找到所有最终节点（已激活且子节点未激活或无子节点）
+            var finalNodes = talentSkill
+                .Where(node => node.Value > 0 &&
+                               (!nodeChildrenDict.TryGetValue(node.Key, out var children) ||
+                                !children.Any(childId => talentSkill.TryGetValue(childId, out int childLevel) && childLevel > 0)))
+                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
+
+            // 如果没有最终节点，返回提示信息
+            if (finalNodes.Count == 0)
+                return "无";
+
+            // 找到最高页面编号上的最终节点
+            var targetNode = finalNodes
+                .Where(node => NodeDataDict.ContainsKey(node.Key))
+                .OrderByDescending(node => node.Key)
+                .First();
+
+            if (!NodeDataDict.TryGetValue(targetNode.Key, out TalentSkillNode nodeData))
+                return "无";
+
+            int pageNum = nodeData.page_num;
+            int targetNodeId = targetNode.Key;
+            int targetNodeLevel = targetNode.Value;
+
+            // 计算合流编号
+            var confluenceNodes = NodeDataDict.Values
+                .Where(n => n.page_num == pageNum &&
+                           n.pre_node_ids?.Count(id => id > 0) > 1 &&
+                           n.pre_node_ids.Where(id => id > 0).Distinct().Count() > 1)
+                .OrderBy(n => n.node_id)
+                .ToList();
+
+            int confluenceNum = confluenceNodes.FindIndex(n => n.node_id > targetNodeId);
+            if (confluenceNum < 0) confluenceNum = confluenceNodes.Count;
+
+            // 获取页面上左中右节点等级
+            var pageNodeLevels = finalNodes
+                .Where(kvp => NodeDataDict.TryGetValue(kvp.Key, out TalentSkillNode node) &&
+                           node.page_num == pageNum && node.node_id > 0)
+                .ToDictionary(kvp => NodeDataDict[kvp.Key].pos_x, kvp => kvp.Value);
+
+            int leftLevel = pageNodeLevels.GetValueOrDefault(2, 0);
+            int middleLevel = pageNodeLevels.GetValueOrDefault(5, 0);
+            int rightLevel = pageNodeLevels.GetValueOrDefault(8, 0);
+
+            // 计算在最近合流点之后的位置计数（左中右各有多少个节点）
+            float targetNodeY = nodeData.pos_y;
+            var precedingConfluenceNodes = confluenceNodes.Where(c => c.pos_y < targetNodeY).OrderByDescending(c => c.pos_y);
+
+            float confluenceY = precedingConfluenceNodes.FirstOrDefault()?.pos_y ?? float.MinValue;
+
+            // 计算在合流点之后的节点数量
+            int lastConfluenceNodeId = precedingConfluenceNodes.FirstOrDefault()?.node_id ?? 0;
+
+            var enhancedNodes = NodeDataDict.Values
+                .Where(n => n.page_num == pageNum &&
+                           n.node_id >= lastConfluenceNodeId &&
+                           n.pos_y > confluenceY &&
+                           n.pos_y <= targetNodeY &&
+                           talentSkill.ContainsKey(n.node_id) && // 确保节点在天赋技能中存在
+                           talentSkill[n.node_id] > 0) // 确保强化等级大于0
+                .ToList();
+
+            // 按位置分组并统计数量和等级
+            var leftNodes = enhancedNodes.Where(n => n.pos_x == 2).ToList();
+            var middleNodes = enhancedNodes.Where(n => n.pos_x == 5).ToList();
+            var rightNodes = enhancedNodes.Where(n => n.pos_x == 8).ToList();
+
+            int leftCount = leftNodes.Count;
+            int middleCount = middleNodes.Count;
+            int rightCount = rightNodes.Count;
+
+            // 构造返回文本
+            return confluenceNodes.Any(n => n.node_id == targetNodeId)
+                ? $"第{pageNum}页 第{confluenceNum}合流 交点[{targetNodeLevel}级]"
+                : $"第{pageNum}页 第{confluenceNum}合流 左{leftCount}[{leftLevel}级] 中{middleCount}[{middleLevel}级] 右{rightCount}[{rightLevel}级]";
+        }
+        public string GetFinalTeamSkillNodeDescription()
+        {
+            var teamSkill = SettingData.GetCurrentPlayerGroup().teamSkill;
+            var activeTeamSkill = teamSkill?
+                .Where(node => node.Value > 0)
+                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
+            if (activeTeamSkill == null || activeTeamSkill.Count == 0)
+            {
+                return "无";
+            }
+            return $"第{activeTeamSkill.Keys.Max()}个";
+        }
+        public void GetTalentFormationBonusDescription()
+        {
+            CalcTalentFormationBonus();
+
+            foreach (var bonusObj in TalentBonus)
+            {
+                bonusObj.SetActive(false);
+            }
+
+            List<KeyValuePair<int, long>> validBonuses = new List<KeyValuePair<int, long>>();
+            foreach (var kvp in UnitTalentFormationBonusDictionary)
+            {
+                long bonusValue = kvp.Value;
+                if (bonusValue > 0)
+                {
+                    validBonuses.Add(kvp);
+                }
+            }
+
+            for (int i = 0; i < validBonuses.Count && i < 2; i++)
+            {
+                var kvp = validBonuses[i];
+                int elementType = kvp.Key;
+                long bonusValue = kvp.Value;
+
+                GameObject bonusObj = TalentBonus[i];
+                bonusObj.SetActive(true);
+
+                // 设置颜色
+                if (bonusObj.TryGetComponent<Image>(out var image))
+                {
+                    image.color = elementColors[elementType-1];
+                }
+
+                // 设置文本
+                Text text = bonusObj.GetComponentInChildren<Text>();
+                if (text != null)
+                {
+                    // bonusValue是万分比，所以需要除以100得到百分比值
+                    text.text = TalentNames[elementType-1] + (bonusValue / 100) + "%";
+                }
+            }
+        }
+        /// <summary>
+        /// 计算当前编队的天赋阵型加成
+        /// </summary>
+        public void CalcTalentFormationBonus(bool isBattle = false)
+        {
+            // 如果未开启"骑士增强"功能，则直接返回
+            // if (!_IsReleasedKnightEnhance)
+            //     return;
+
+            // 创建一个字典来统计每个天赋ID的出现次数
+            Dictionary<int, int> talentCountDict = new Dictionary<int, int>();
+            // List<int> talentIds = new List<int>();
+            // 遍历当前我方编队中的所有单位
+            var unitList = SettingData.GetCurrentPlayerGroup().playerData.playrCharacters;
+            if (isBattle)
+            {
+                unitList = MyGameCtrl.Instance.tempData.playerList;
+            }
+            for (int i = 1; i <= 5; i++)
+            {
+                talentCountDict[i] = 0;
+            }
+            if (unitList != null)
+            {
+                for (int i = 0; i < unitList.Count; i++)
+                {
+                    var unit = unitList[i];
+                    if (unit == null)
+                        continue;
+                    // List<int> talentIds = MainManager.Instance.GetTalentIds(unit.unitId);
+                    // 获取单位的天赋列表
+                    var talents = MainManager.Instance.GetTalentIds(unit.unitId);
+                    if (talents == null)
+                        continue;
+
+                    // 统计每个天赋的出现次数
+                    for (int j = 0; j < talents.Count; j++)
+                    {
+                        int talentId = talents[j];
+
+                        // 获取当前天赋的计数，如果不存在则为0
+                        talentCountDict.TryGetValue(talentId, out int currentCount);
+                        // 更新计数+1
+                        talentCountDict[talentId] = currentCount + 1;
+                    }
+                }
+            }
+
+            // 遍历统计好的天赋次数字典
+            foreach (var pair in talentCountDict)
+            {
+                int talentId = pair.Key;
+                int count = pair.Value;
+
+                long bonus = 0;
+                bonus = GetTalentBonusPermyriad(talentId, count, isBattle);
+                if (UnitTalentFormationBonusDictionary != null)
+                {
+                    UnitTalentFormationBonusDictionary[talentId] = bonus;
+                }
+            }
+        }
+        public long GetTalentBonusPermyriad(int talentId, int count, bool isBattle = false) // present
+        {
+            var bossId = isBattle ? MyGameCtrl.Instance.tempData.guildEnemy[0].enemy_id : selectedBossEnemyids[0];
+            var waveGroupId = isBattle ? MyGameCtrl.Instance.tempData.waveGroupId : WaveGroupId;
+            var formationData = IsTalentQuestBossId(bossId) || IsAbyssBossId(bossId) || IsMirageBossId(bossId)
+                || (waveGroupId != 0 && specialEnemyIds.Values.Any(selection => selection.WaveGroupId == waveGroupId))
+                ? (MainManager.Instance.TalentFormationDic.TryGetValue(waveGroupId, out var talentData) ? talentData : null)
+                : MainManager.Instance.TalentFormationDic.TryGetValue(bossId, out var bossData)
+                    ? bossData
+                    : MainManager.Instance.TalentFormationDic.TryGetValue(1, out var defaultData) ? defaultData : null;
+            // Debug.Log($"GetTalentBonusPermyriad: talentId={talentId}, count={count}, formationData={formationData.formation_bonus_values[talentId - 1][count-1]}");
+            return count > 0 && formationData != null ? formationData.formation_bonus_values[talentId - 1][count-1] : 0;
+        }
+        public void ExtraEffectButton()
+        {
+            GameObject a = Instantiate(ExtraEffectPrefab);
+            a.transform.SetParent(BaseBackManager.Instance.latestUIback.transform, false);
         }
     }
     [Serializable]
@@ -1438,22 +3367,21 @@ namespace PCRCaculator.Guild
 
         public string start_hp, start_tp;
         public int n1 = 1000, n2 = 10000;
-        public List<GuildPlayerGroupData> guildPlayerGroupDatas;
+        public List<GuildPlayerGroupData> guildPlayerGroupDatas = new List<GuildPlayerGroupData>();
 
         public Dictionary<int, UnitAttackPattern> changedEnemyAttackPatternDic = new Dictionary<int, UnitAttackPattern>();
         public Dictionary<int, EnemyData> changedEnemyDataDic;
 
         public int currentPlayerGroupNum;
-        public bool Favriote = true;
-        public bool Unused = true;
         //public bool isViolent;
         public int calSpeed;
         public int FPSforLogic = 60;
         public int FPSforAnimation = 60;
         public bool calcSpineAnimation = true;
         public int UBTryingCount = 9999;
-        public bool UseFixedRandomSeed = true;
-        public bool isFavEnabled = false;
+        public int SemanSkillOn = 0;
+        public int SemanUBOn = 0;
+        // public bool UseFixedRandomSeed = true;
 
         /*public int RandomSeed = 666;
         public bool ForceNoCritical_player;
@@ -1563,7 +3491,8 @@ namespace PCRCaculator.Guild
         {
             if (semanUB)
             {
-                guildPlayerGroupDatas[currentPlayerGroupNum].SemanUBExecTimeData = new List<List<int>> { new List<int>(), new List<int>(), new List<int>(), new List<int>(), new List<int>() };
+                guildPlayerGroupDatas[currentPlayerGroupNum].SemanUBExecTimeData = new List<List<int>> { new List<int>(), new List<int>(), new List<int>(), new List<int>(), new List<int>(), new List<int>() };
+                guildPlayerGroupDatas[currentPlayerGroupNum].SemanUBSequenceData = new List<int>();
             }
             else
             {
@@ -1594,13 +3523,64 @@ namespace PCRCaculator.Guild
         {
             string des = "";
             var data = GetCurrentPlayerGroup();
-            des += (char)('A' + data.currentTurn - 1);
-            if (data.currentGuildEnemyNum == 4 && data.isViolent)
-                des += "6";
+            if (data.selectedEnemyIDs[0] / 100000000 == 8)
+            {
+                des += data.talentQuestMap switch
+                {
+                    0 => "火",
+                    1 => "水",
+                    2 => "风",
+                    3 => "光",
+                    4 => "暗",
+                    _ => data.talentQuestMap,
+                };
+                des += $"{data.talentQuestArea + 1}-{data.talentQuestIndex + 1}";
+            }
+            else if (data.selectedEnemyIDs[0] / 100000000 == 9)
+            {
+                des += $"{data.abyssMonth + 1}-";
+                des += data.abyssTurn switch
+                {
+                    0 => "N",
+                    1 => "H",
+                    2 => "VH",
+                    3 => "EX",
+                    _ => data.abyssTurn,
+                };
+                des += $"{data.abyssEnemyNum}";
+            }
+            else if (data.selectedEnemyIDs[0] / 100000 == 5020)
+            {
+                des += $"D{data.dungeonDay + 1}-";
+                des += $"{data.dungeonFloor + 8}";
+            }
+            else if (data.selectedEnemyIDs[0] / 10000000 == 77)
+            {
+                des += $"黎明{data.labyrinthDifficulty}-{data.labyrinthFloor}-{data.labyrinthBossType}";
+            }
+            else if (data.selectedEnemyIDs[0] / 10000000 == 75 ||
+                     data.selectedEnemyIDs[0] / 10000000 == 76)
+            {
+                des += data.mirageArea switch
+                {
+                    0 => "日常",
+                    1 => "霸瞳",
+                    2 => "赞恩",
+                    3 => "弥勒",
+                    _ => data.mirageArea,
+                };
+                des += $"{data.mirageFloor + 1}";
+            }
             else
-                des += (data.currentGuildEnemyNum + 1);
-            if (data.usePlayerSettingHP)
-                des += "#";
+            {
+                des += (char)('A' + data.currentTurn - 1);
+                if (data.currentGuildEnemyNum == 4 && data.isViolent)
+                    des += "6";
+                else
+                    des += data.currentGuildEnemyNum + 1;
+                if (data.usePlayerSettingHP)
+                    des += "#";
+            }
             return des;
         }
         public void RenameGroupName(string name)
@@ -1613,14 +3593,52 @@ namespace PCRCaculator.Guild
         }
     }
     [Serializable]
-    public class GuildPlayerGroupData
+    public class TeamEnhanceConfiguration
+    {
+        public Dictionary<int, int> talentLevel = new Dictionary<int, int>();
+        public Dictionary<int, int> talentSkill = new Dictionary<int, int>();
+        public Dictionary<int, int> teamSkill = new Dictionary<int, int>();
+        [JsonConverter(typeof(PCRCaculator.RoleMasteryJsonConverter))]
+        public Dictionary<int, (int slotLevel, int enhanceLevel)> roleMastery = new Dictionary<int, (int, int)>();
+
+        public TeamEnhanceConfiguration Clone()
+        {
+            return new TeamEnhanceConfiguration
+            {
+                talentLevel = talentLevel != null ? new Dictionary<int, int>(talentLevel) : new Dictionary<int, int>(),
+                talentSkill = talentSkill != null ? new Dictionary<int, int>(talentSkill) : new Dictionary<int, int>(),
+                teamSkill = teamSkill != null ? new Dictionary<int, int>(teamSkill) : new Dictionary<int, int>(),
+                roleMastery = roleMastery != null
+                    ? new Dictionary<int, (int slotLevel, int enhanceLevel)>(roleMastery)
+                    : new Dictionary<int, (int slotLevel, int enhanceLevel)>(),
+            };
+        }
+    }
+
+    [Serializable]
+    public class GuildPlayerGroupData : TeamEnhanceConfiguration
     {
         public AddedPlayerData playerData;
-        public List<List<float>> UBExecTimeData = new List<List<float>> {};
+        // Null means the arena opponent inherits this group's configuration.
+        public TeamEnhanceConfiguration arenaEnemyTeamEnhance;
+        public List<int> labyrinthEnhancedNodeIds = new List<int>();
+        public List<int> labyrinthRelicIds = new List<int>();
+        public int labyrinthAlphaRupee;
+        public int labyrinthOwnedUnitsCount;
+        public Dictionary<int, int> labyrinthOwnedUnitRoleCounts = new();
+        public Dictionary<int, int> labyrinthOwnedUnitTalentCounts = new();
+        public int labyrinthQuestId;
+        public int labyrinthDifficulty;
+        public int labyrinthFloor;
+        public int labyrinthBossType;
+        public int labyrinthWaveGroupId;
+        public List<List<float>> UBExecTimeData = new List<List<float>> { };
         public List<List<int>> SemanUBExecTimeData = new List<List<int>> {};
+        public List<int> SemanUBSequenceData = new List<int>();
         public bool useAutoMode;
         public bool useSetMode;
         public bool useSemanMode;
+        public bool useSequenceUB;
         public GuildRandomData timeLineData;
         public int currentGuildMonth=9;
         public int currentGuildEnemyNum=1;
@@ -1628,8 +3646,20 @@ namespace PCRCaculator.Guild
         public int[] selectedEnemyIDs;
         public bool isViolent;
         public bool usePlayerSettingHP;
-        public int playerSetingHP;
+        public long playerSetingHP;
         public LogBarrierType useLogBarrierNew;
+        public int dungeonMonth;
+        public int dungeonDay;
+        public int dungeonFloor;
+        public int talentQuestMap;
+        public int talentQuestArea;
+        public int talentQuestIndex;
+        public int abyssMonth;
+        public int abyssEnemyNum;
+        public int abyssTurn;
+        public int mirageArea;
+        public int mirageFloor;
+        public int waveGroupId;
 
         public enum LogBarrierType
         {

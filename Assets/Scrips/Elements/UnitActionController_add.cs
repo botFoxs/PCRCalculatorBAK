@@ -6,6 +6,7 @@ using System.IO;
 using Elements.Battle;
 using Newtonsoft.Json;
 using PCRCaculator;
+using PCRCaculator.Guild;
 using Spine;
 using Spine.Unity;
 using UnityEngine;
@@ -131,7 +132,7 @@ namespace Elements
             */
         }
 
-        private static Dictionary<int, FirearmCtrlData> cache = new Dictionary<int, FirearmCtrlData>();
+        private static ConcurrentCache<int, FirearmCtrlData> cache = new ();
 
         private static void SetPrefabDataBySkillid(int skillid, FirearmCtrlData data)
         {
@@ -144,17 +145,27 @@ namespace Elements
             string key = "attack";
             try
             {
-                if (skillid == Owner.MainSkillIdList[0] || skillid - 10 == Owner.MainSkillIdList[0])
+                bool IsSkillAt(List<int> list, int index, int id) => list != null && list.Count > index && list[index] == id;
+
+                if (IsSkillAt(Owner.MainSkillRevolutionIdList, 0, skillid))
                 {
-                    key = "skill1";
-                    if (Owner.UnitId <= 200000 && Owner.unitData.uniqueEqLv > 0)
-                        key = "skill1+";
+                    key = "skill1++";
                 }
-                else if (skillid == Owner.MainSkillIdList[1])
+                else if (IsSkillAt(Owner.MainSkillRevolutionIdList, 1, skillid))
                 {
-                    key = "skill2";
-                    if (Owner.UnitId <= 200000 && Owner.unitData.uniqueEq2Lv > 0)
-                        key = "skill2+";
+                    key = "skill2++";
+                }
+                else if (IsSkillAt(Owner.MainSkillIdList, 0, skillid) || IsSkillAt(Owner.MainSkillIdList, 0, skillid - 10))
+                {
+                    key = IsSkillAt(Owner.MainSkillEvolutionIdList, 0, skillid) ? "skill1+" : "skill1";
+                    if (Owner.UnitId <= 200000 && Owner.unitData.uniqueEqLv > 0 && key == "skill1")
+                        key = Owner.unitData.uniqueEqPlus ? "skill1++" : "skill1+";
+                }
+                else if (IsSkillAt(Owner.MainSkillIdList, 1, skillid) || IsSkillAt(Owner.MainSkillIdList, 1, skillid - 10))
+                {
+                    key = IsSkillAt(Owner.MainSkillEvolutionIdList, 1, skillid) ? "skill2+" : "skill2";
+                    if (Owner.UnitId <= 200000 && Owner.unitData.uniqueEq2Lv >= 0 && key == "skill2")
+                        key = Owner.unitData.uniqueEq2Plus ? "skill2++" : "skill2+";
                 }
                 else if (skillid == Owner.UnionBurstSkillId || skillid - 10 == Owner.UnionBurstSkillId)
                 {
@@ -162,12 +173,34 @@ namespace Elements
                     if (Owner.UnitId <= 200000 && Owner.unitData.rarity == 6)
                         key = "skill0+";
                 }
-                else if (skillid == Owner.SpecialSkillIdList[0])
+                else if (IsSkillAt(Owner.SpecialSkillRevolutionIdList, 0, skillid))
+                    key = "special0++";
+                else if (IsSkillAt(Owner.SpecialSkillRevolutionIdList, 1, skillid))
+                    key = "special1++";
+                else if (IsSkillAt(Owner.SpecialSkillRevolutionIdList, 2, skillid))
+                    key = "special2++";
+                else if (IsSkillAt(Owner.SpecialSkillEvolutionIdList, 0, skillid))
+                    key = "special0+";
+                else if (IsSkillAt(Owner.SpecialSkillEvolutionIdList, 1, skillid))
+                    key = "special1+";
+                else if (IsSkillAt(Owner.SpecialSkillEvolutionIdList, 2, skillid))
+                    key = "special2+";
+                else if (IsSkillAt(Owner.SpecialSkillIdList, 0, skillid))
                     key = "special0";
-                else if (skillid == Owner.SpecialSkillIdList[1])
+                else if (IsSkillAt(Owner.SpecialSkillIdList, 1, skillid))
                     key = "special1";
-                else if (skillid == Owner.SpecialSkillIdList[2])
+                else if (IsSkillAt(Owner.SpecialSkillIdList, 2, skillid))
                     key = "special2";
+
+                // if (!unitFirearmDatas.ContainsKey(key))
+                // {
+                //     if (key.EndsWith("++"))
+                //         key = key.Replace("++", "+");
+                //     if (!unitFirearmDatas.ContainsKey(key) && key.EndsWith("+"))
+                //         key = key.Substring(0, key.Length - 1);
+                //     if (!unitFirearmDatas.ContainsKey(key))
+                //         key = "attack";
+                // }
                 return unitFirearmDatas[key][0];
             }
             catch (Exception e)
@@ -182,189 +215,7 @@ namespace Elements
                 //return new FirearmCtrlData();
             }
         }
-        private void CalcDelayByPhysice(ActionParameter action, Skill _skill, int targetmotion, bool first = false, bool _skipCutIn = false,
-          bool _isFirearmEndEffect = false,
-          bool _modeChangeEndEffect = false)
-        {
-            for (int i = 0; i < _skill.SkillEffects.Count; i++)
-            {
-                NormalSkillEffect _skilleffect = _skill.SkillEffects[i];
-                float time = first ? _skill.CutInSkipTime : 0.0f;
-                int generateEffectCount = 0;
-                float[] execTime = _skilleffect.ExecTime;
-                switch (_skilleffect.EffectBehavior)
-                {
-                    case eEffectBehavior.NORMAL:
-                    case eEffectBehavior.FIREARM:
-                    case eEffectBehavior.WORLD_POS_CENTER:
-                    case eEffectBehavior.TARGET_CENTER:
-                    case eEffectBehavior.SKILL_AREA_RANDOM:
-                        generateEffectCount = execTime.Length;
-                        break;
-                    case eEffectBehavior.SERIES:
-                    case eEffectBehavior.SERIES_FIREARM:
-                        generateEffectCount = _skilleffect.TargetAction.TargetList.Count;
-                        break;
-                }
-                bool[] execed = new bool[generateEffectCount];
-                for (int execTimeIndex = 0; execTimeIndex < generateEffectCount; ++execTimeIndex)
-                {
-                    float waitTime = 0.0f;
-                    if (_skill.AnimId != eSpineCharacterAnimeId.ATTACK || !UseDefaultDelay || (_skilleffect.EffectBehavior != eEffectBehavior.FIREARM || !BattleDefine.WEAPON_EFFECT_DELAY_DIC.TryGetValue(Owner.WeaponMotionType, out waitTime)))
-                        waitTime = execTime.Length - 1 >= execTimeIndex ? execTime[execTimeIndex] : (execTime.Length < 2 ? execTime[0] : (execTime[execTime.Length - 1] - execTime[execTime.Length - 2]) * (execTimeIndex - execTime.Length + 1) + execTime[execTime.Length - 1]);
-                    if (!execed[execTimeIndex])
-                    {
-                        float startTime = 0.0f;
-                        if (!_skipCutIn || waitTime <= (double)_skill.CutInSkipTime && !BattleUtil.Approximately(waitTime, _skill.CutInSkipTime))
-                        {
-                            if (!_skipCutIn && waitTime < (double)_skill.CutInSkipTime && !_isFirearmEndEffect)
-                            {
-                                if (_skilleffect.PlayWithCutIn && Owner.PlayCutInFlag && Owner.MovieId != 0)
-                                    startTime = _skill.CutInSkipTime - waitTime;
-                                else
-                                    continue;
-                            }
-                            /*do
-                            {
-                                yield return (object)null;
-                                time += this.battleManager.DeltaTime_60fps;
-                                if (_skill.Cancel || !this.Owner.gameObject.activeSelf || _modeChangeEndEffect && this.Owner.IsUnableActionState())
-                                    yield break;
-                            }
-                            while ((double)waitTime > (double)time);*/
-                            time += Mathf.CeilToInt(waitTime / battleManager.DeltaTime_60fps) * battleManager.DeltaTime_60fps;
-                            execed[execTimeIndex] = true;
-                            BasePartsData _firearmEndTarget = null;
-                            if (_skilleffect.EffectBehavior == eEffectBehavior.FIREARM || _skilleffect.EffectBehavior == eEffectBehavior.SERIES_FIREARM)
-                            {
-                                switch (_skilleffect.FireArmEndTarget)
-                                {
-                                    case eEffectTarget.OWNER:
-                                        _firearmEndTarget = Owner.GetFirstParts(true);
-                                        break;
-                                    case eEffectTarget.ALL_TARGET:
-                                        _firearmEndTarget = _skilleffect.TargetAction.TargetList[execTimeIndex];
-                                        break;
-                                    case eEffectTarget.FORWARD_TARGET:
-                                    case eEffectTarget.BACK_TARGET:
-                                        bool flag1 = _skilleffect.FireArmEndTarget == eEffectTarget.FORWARD_TARGET == !Owner.IsOther;
-                                        List<BasePartsData> basePartsDataList1 = new List<BasePartsData>(_skilleffect.TargetAction.TargetList.GetRange(0, Mathf.Min(_skilleffect.TargetAction.TargetNum, _skilleffect.TargetAction.TargetList.Count)));
-                                        basePartsDataList1.Sort(((a, b) => a.GetPosition().x.CompareTo(b.GetPosition().x)));
-                                        if (basePartsDataList1.Count == 0)
-                                        {
-                                            //yield break;
-                                            return;
-                                        }
-                                        else
-                                        {
-                                            _firearmEndTarget = basePartsDataList1[flag1 ? 0 : basePartsDataList1.Count - 1];
-                                            break;
-                                        }
-                                }
-                            }
-                            switch (_skilleffect.EffectBehavior)
-                            {
-                                case eEffectBehavior.NORMAL:
-                                case eEffectBehavior.SERIES:
-                                case eEffectBehavior.SKILL_AREA_RANDOM:
-                                    continue;
-                            }
 
-                            if (_skilleffect.TargetActionId == action.ActionId ||
-                            action.ActionId % 1000 == 0 && _skilleffect.TargetAction == action ||
-                            _skilleffect.FireActionId == action.ActionId)//!MyGameCtrl.Instance.ignoreEffects)
-                            {
-                                /*switch (_skilleffect.EffectTarget)
-                                {
-                                    case eEffectTarget.OWNER:
-                                        this.createNormalEffectPrefab(_skilleffect, _skill, this.Owner.GetFirstParts(true), _firearmEndTarget, true, startTime, _skipCutIn, execTimeIndex, _modeChangeEndEffect);
-                                        continue;
-                                    case eEffectTarget.ALL_TARGET:
-                                        switch (_skilleffect.EffectBehavior)
-                                        {
-                                            case eEffectBehavior.SERIES:
-                                            case eEffectBehavior.SERIES_FIREARM:
-                                                this.createNormalEffectPrefab(_skilleffect, _skill, _skilleffect.TargetAction.TargetList[execTimeIndex], _firearmEndTarget, true, startTime, _skipCutIn, execTimeIndex);
-                                                continue;
-                                            default:
-                                                int index1 = 0;
-                                                for (int count = _skilleffect.TargetAction.TargetList.Count; index1 < count && index1 < _skilleffect.TargetAction.TargetNum; ++index1)
-                                                    this.createNormalEffectPrefab(_skilleffect, _skill, _skilleffect.TargetAction.TargetList[index1], _firearmEndTarget, index1 == 0, startTime, _skipCutIn, execTimeIndex);
-                                                continue;
-                                        }
-                                    case eEffectTarget.FORWARD_TARGET:
-                                    case eEffectTarget.BACK_TARGET:
-                                        bool flag2 = _skilleffect.EffectTarget == eEffectTarget.FORWARD_TARGET == !this.Owner.IsOther;
-                                        List<BasePartsData> basePartsDataList2 = new List<BasePartsData>((IEnumerable<BasePartsData>)_skilleffect.TargetAction.TargetList.GetRange(0, Mathf.Min(_skilleffect.TargetAction.TargetNum, _skilleffect.TargetAction.TargetList.Count)));
-                                        basePartsDataList2.Sort(((a, b) => a.GetPosition().x.CompareTo(b.GetPosition().x)));
-                                        if (basePartsDataList2.Count != 0)
-                                        {
-                                            this.createNormalEffectPrefab(_skilleffect, _skill, basePartsDataList2[flag2 ? 0 : basePartsDataList2.Count - 1], _firearmEndTarget, true, startTime, _skipCutIn, execTimeIndex);
-                                            continue;
-                                        }
-                                        continue;
-                                    case eEffectTarget.ALL_OTHER:
-                                        List<UnitCtrl> unitCtrlList1 = this.Owner.IsOther ? this.battleManager.UnitList : this.battleManager.EnemyList;
-                                        for (int index2 = 0; index2 < unitCtrlList1.Count; ++index2)
-                                        {
-                                            if ((long)unitCtrlList1[index2].Hp != 0L)
-                                                this.createNormalEffectPrefab(_skilleffect, _skill, unitCtrlList1[index2].GetFirstParts(true), _firearmEndTarget, true, startTime, _skipCutIn, execTimeIndex);
-                                        }
-                                        continue;
-                                    case eEffectTarget.ALL_UNIT_EXCEPT_OWNER:
-                                        List<UnitCtrl> unitCtrlList2 = this.Owner.IsOther ? this.battleManager.EnemyList : this.battleManager.UnitList;
-                                        for (int index2 = 0; index2 < unitCtrlList2.Count; ++index2)
-                                        {
-                                            if ((UnityEngine.Object)unitCtrlList2[index2] != (UnityEngine.Object)this.Owner && !unitCtrlList2[index2].IsDead)
-                                                this.createNormalEffectPrefab(_skilleffect, _skill, unitCtrlList2[index2].GetFirstParts(true), _firearmEndTarget, true, startTime, _skipCutIn, execTimeIndex);
-                                        }
-                                        continue;
-                                    default:
-                                        continue;
-                                }*/
-                                CalcFirearmDelay(_skill, waitTime);
-                            }
-
-                        }
-                    }
-                }
-            }
-            action.ReferencedByEffect = false;
-
-        }
-        private void CalcFirearmDelay(Skill _skill, float waitTime)
-        {
-            foreach (ActionParameter action in _skill.ActionParameters)
-            {
-                if (action.ReferencedByEffect)
-                {
-                    FirearmCtrlData firearmCtrlData = GetPrefabDataBySkillid(_skill.SkillId);
-                    if (firearmCtrlData.ignoreFirearm)
-                    {
-                        action.ExecTime = new float[1] { firearmCtrlData.fixedExecTime };
-                    }
-                    else
-                    {
-                        float MoveRate = firearmCtrlData.MoveRate;
-                        float delay = firearmCtrlData.MoveType == (int)eMoveTypes.LINEAR ? 0.2f / MoveRate : firearmCtrlData.HitDelay;
-                        float speedDelay = 1.0f / MoveRate;
-                        float allDelay = waitTime + speedDelay + delay;
-                        if (action.ExecTime.Length == 0)
-                        {
-                            action.ExecTime = new[] { allDelay };
-                            action.ActionExecTimeList = new List<ActionExecTime>();
-                            action.ActionExecTimeList.Add(new ActionExecTime { Time = allDelay, Weight = 1 });
-                            action.ActionWeightSum = 1;
-                        }
-                        else
-                        {
-                            action.ExecTime[0] += allDelay;
-                        }
-                    }
-                    action.ReferencedByEffect = false;
-                }
-            }
-        }
         [ContextMenu("生成json文件")]
         public void SaveDataToJson()
         {
@@ -387,6 +238,8 @@ namespace Elements
             List<string> namelist = new List<string>();
             Action<List<Skill>> action = a =>
             {
+                // if (a == null)
+                //     return;
                 foreach (var skill in a)
                 {
                     foreach (var effect in skill.SkillEffects)
@@ -403,8 +256,10 @@ namespace Elements
             action(UnionBurstEvolutionList);
             action(MainSkillList);
             action(MainSkillEvolutionList);
+            action(MainSkillRevolutionList);
             action(SpecialSkillList);
             action(SpecialSkillEvolutionList);
+            action(SpecialSkillRevolutionList);
             data.requireFsxkList = namelist;
             return data;
 
@@ -443,11 +298,11 @@ namespace Elements
             Dictionary<string, List<FirearmCtrlData>> dic = new Dictionary<string, List<FirearmCtrlData>>();
             if (Attack != null)
                 dic.Add("attack", GetFirearmCtrlDatasFromSkill(Attack));
-            if (UnionBurstList.Count > 0)
+            if (UnionBurstList != null && UnionBurstList.Count > 0)
                 dic.Add("skill0", GetFirearmCtrlDatasFromSkill(UnionBurstList[0]));
-            if (UnionBurstEvolutionList.Count > 0)
+            if (UnionBurstEvolutionList != null && UnionBurstEvolutionList.Count > 0)
                 dic.Add("skill0+", GetFirearmCtrlDatasFromSkill(UnionBurstEvolutionList[0]));
-            if (MainSkillList.Count > 0)
+            if (MainSkillList != null && MainSkillList.Count > 0)
             {
                 for (int i = 0; i < MainSkillList.Count; i++)
                 {
@@ -459,25 +314,35 @@ namespace Elements
                     dic.Add("skill2", GetFirearmCtrlDatasFromSkill(MainSkillList[1]));
                 }*/
             }
-            if (MainSkillEvolutionList.Count > 0)
+            if (MainSkillEvolutionList != null && MainSkillEvolutionList.Count > 0)
             {
                 dic.Add("skill1+", GetFirearmCtrlDatasFromSkill(MainSkillEvolutionList[0]));
                 if (MainSkillEvolutionList.Count > 1)
                     dic.Add("skill2+", GetFirearmCtrlDatasFromSkill(MainSkillEvolutionList[1]));
             }
-            for (int i = 0; i < SpecialSkillList.Count; i++)
+            if (MainSkillRevolutionList != null && MainSkillRevolutionList.Count > 0)
+            {
+                dic.Add("skill1++", GetFirearmCtrlDatasFromSkill(MainSkillRevolutionList[0]));
+                if (MainSkillRevolutionList.Count > 1)
+                    dic.Add("skill2++", GetFirearmCtrlDatasFromSkill(MainSkillRevolutionList[1]));
+            }
+            for (int i = 0; SpecialSkillList != null && i < SpecialSkillList.Count; i++)
             {
                 dic.Add("special" + i, GetFirearmCtrlDatasFromSkill(SpecialSkillList[i]));
             }
-            for (int i = 0; i < SpecialSkillEvolutionList.Count; i++)
+            for (int i = 0; SpecialSkillEvolutionList != null && i < SpecialSkillEvolutionList.Count; i++)
             {
                 dic.Add("special" + i + "+", GetFirearmCtrlDatasFromSkill(SpecialSkillEvolutionList[i]));
+            }
+            for (int i = 0; SpecialSkillRevolutionList != null && i < SpecialSkillRevolutionList.Count; i++)
+            {
+                dic.Add("special" + i + "++", GetFirearmCtrlDatasFromSkill(SpecialSkillRevolutionList[i]));
             }
             return dic;
         }
         public UnitActionControllerData2 GetUnitActionControllerData()
         {
-            return new UnitActionControllerData2(AttackDetail, UseDefaultDelay, Attack, UnionBurstList, MainSkillList, SpecialSkillList, SpecialSkillEvolutionList, UnionBurstEvolutionList, MainSkillEvolutionList, Annihilation);
+            return new UnitActionControllerData2(AttackDetail, UseDefaultDelay, Attack, UnionBurstList, MainSkillList, SpecialSkillList, SpecialSkillEvolutionList, UnionBurstEvolutionList, MainSkillEvolutionList, MainSkillRevolutionList, SpecialSkillRevolutionList, Annihilation);
         }
 
         private List<FirearmCtrlData> GetFirearmCtrlDatasFromSkill(Skill skill)
@@ -513,122 +378,6 @@ namespace Elements
                 foreach (var endEffect in skillEffect.FireArmEndEffects)
                     GetFirearmCtrlDatas_0(endEffect, list);
             }
-        }
-        private void CalcDelayByPhysice(ActionParameter action, Skill skill, int targetmotion, bool first)
-        {
-            for (int i = 0; i < skill.SkillEffects.Count; i++)
-            {
-                NormalSkillEffect _skilleffect = skill.SkillEffects[i];
-                float time = first ? skill.CutInSkipTime : 0.0f;
-                int generateEffectCount = 0;
-                float[] execTime = _skilleffect.ExecTime;
-                switch (_skilleffect.EffectBehavior)
-                {
-                    case eEffectBehavior.NORMAL:
-                    case eEffectBehavior.FIREARM:
-                    case eEffectBehavior.WORLD_POS_CENTER:
-                    case eEffectBehavior.TARGET_CENTER:
-                    case eEffectBehavior.SKILL_AREA_RANDOM:
-                        generateEffectCount = execTime.Length;
-                        break;
-                    case eEffectBehavior.SERIES:
-                    case eEffectBehavior.SERIES_FIREARM:
-                        generateEffectCount = _skilleffect.TargetAction.TargetList.Count;
-                        break;
-                }
-                bool[] execed = new bool[generateEffectCount];
-
-                if (_skilleffect.TargetActionId == action.ActionId ||
-                    action.ActionId % 1000 == 0 && _skilleffect.TargetAction == action ||
-                    _skilleffect.FireActionId == action.ActionId)
-                {
-                    switch (_skilleffect.EffectBehavior)
-                    {
-                        case eEffectBehavior.NORMAL:
-                        case eEffectBehavior.SERIES:
-                        case eEffectBehavior.SKILL_AREA_RANDOM:
-                            continue;
-                    }
-                    if (_skilleffect.TargetMotionIndex == targetmotion)
-                    {
-                        if (action.TargetList.Count <= 0)
-                        {
-                            continue;
-                        }
-                        float waitTime_5_7 = 0;
-                        float[] execTime_5_4 = _skilleffect.ExecTime;
-                        bool k = true;
-                        if (skill.AnimId != eSpineCharacterAnimeId.ATTACK || !UseDefaultDelay || _skilleffect.EffectBehavior == eEffectBehavior.FIREARM)
-                        {
-                            k = false;
-                        }
-                        if (k)
-                        {
-                            if (!BattleDefine.WEAPON_EFFECT_DELAY_DIC.TryGetValue(Owner.WeaponMotionType, out waitTime_5_7))
-                            {
-                                //简化
-                                waitTime_5_7 = execTime_5_4[0];
-                            }
-                        }
-                        else
-                        {
-                            waitTime_5_7 = execTime_5_4[0];
-                        }
-                        //Elements.FirearmCtrlData firearmCtrlData = skillEffect.PrefabData;
-                        FirearmCtrlData firearmCtrlData;
-                        try
-                        {
-                            firearmCtrlData = _skilleffect.PrefabData;
-                        }
-                        catch
-                        {
-                            firearmCtrlData = GetPrefabDataBySkillid(skill.SkillId);
-                        }
-
-                        if (firearmCtrlData.ignoreFirearm)
-                        {
-                            action.ExecTime = new float[1] { firearmCtrlData.fixedExecTime };
-                        }
-                        else
-                        {
-                            float MoveRate = firearmCtrlData.MoveRate;
-                            float delay = firearmCtrlData.MoveType == (int)eMoveTypes.LINEAR ? 0.2f / MoveRate : firearmCtrlData.HitDelay;
-                            float speedDelay = 0;
-                            switch ((eMoveTypes)(int)firearmCtrlData.MoveType)
-                            {
-                                case eMoveTypes.LINEAR:
-                                case eMoveTypes.HORIZONTAL:
-                                    speedDelay = 1.0f / MoveRate;
-                                    break;
-                                case eMoveTypes.PARABORIC:
-                                case eMoveTypes.PARABORIC_ROTATE:
-                                    speedDelay = firearmCtrlData.duration;
-                                    break;
-                            }
-
-                            float allDelay = waitTime_5_7 + speedDelay + delay + skill.CutInSkipTime;
-                            if (action.ExecTime.Length == 0)
-                            {
-                                action.ExecTime = new[] { allDelay };
-                                action.ActionExecTimeList = new List<ActionExecTime>();
-                                action.ActionExecTimeList.Add(new ActionExecTime { Time = allDelay, Weight = 1 });
-                                action.ActionWeightSum = 1;
-                            }
-                            else
-                            {
-                                action.ExecTime[0] += allDelay;
-                            }
-                        }
-                    }
-                }
-
-            }
-            action.ReferencedByEffect = false;
-
-        }
-        private void CalcDelayByPhysice2(ActionParameter action, Skill skill, int targetmotion, bool first)
-        {
-            CreateNormalPrefabWithTargetMotion2(skill, targetmotion, first);
         }
         public void CreateNormalPrefabWithTargetMotion2(
   Skill _skill,
@@ -724,7 +473,7 @@ namespace Elements
                         do
                         {
                             yield return null;
-                            time += battleManager.DeltaTime_60fps;
+                            time += BattleManager.DeltaTime_60fps;
                             if (_skill.Cancel || !Owner.gameObject.activeSelf || _modeChangeEndEffect && Owner.IsUnableActionState())
                                 yield break;
                         }
@@ -736,6 +485,7 @@ namespace Elements
                             switch (_skilleffect.FireArmEndTarget)
                             {
                                 case eEffectTarget.OWNER:
+                                case eEffectTarget.TARGET_CENTER_FOR_FIREARM:
                                     _firearmEndTarget = Owner.GetFirstParts(true);
                                     break;
                                 case eEffectTarget.ALL_TARGET:
@@ -760,6 +510,7 @@ namespace Elements
                         switch (_skilleffect.EffectTarget)
                         {
                             case eEffectTarget.OWNER:
+                            case eEffectTarget.TARGET_CENTER_FOR_FIREARM:
                                 createNormalEffectPrefab2(_skilleffect, _skill, Owner.GetFirstParts(true), _firearmEndTarget, true, startTime, _skipCutIn, execTimeIndex, _modeChangeEndEffect);
                                 continue;
                             case eEffectTarget.ALL_TARGET:
@@ -789,7 +540,7 @@ namespace Elements
                                 List<UnitCtrl> unitCtrlList1 = Owner.IsOther ? battleManager.UnitList : battleManager.EnemyList;
                                 for (int index2 = 0; index2 < unitCtrlList1.Count; ++index2)
                                 {
-                                    if ((long)unitCtrlList1[index2].Hp != 0L)
+                                    if ((long)unitCtrlList1[index2].Hp > 0L)
                                         createNormalEffectPrefab2(_skilleffect, _skill, unitCtrlList1[index2].GetFirstParts(true), _firearmEndTarget, true, startTime, _skipCutIn, execTimeIndex);
                                 }
                                 continue;
@@ -820,7 +571,7 @@ namespace Elements
   int execTimeIndex = 0,
   bool _modeChangeEndEffect = false)
         {
-            if (_skillEffect.EffectBehavior == eEffectBehavior.SERIES_FIREARM && !(_skillEffect.FireAction is AttackAction) && (!(_skillEffect.FireAction is RatioDamageAction) && !(_skillEffect.FireAction is UpperLimitAttackAction)) && (!(_skillEffect.FireAction is HealAction) && _skillEffect.AppendAndJudgeAlreadyExeced(_firearmEndTarget.Owner)) || (_skillEffect.TargetBranchId != 0 && _skillEffect.TargetBranchId != _skill.EffectBranchId || _skillEffect.TargetMotionIndex == 1 && _skill.LoopEffectAlreadyDone))
+            if (_skillEffect.EffectBehavior == eEffectBehavior.SERIES_FIREARM && !(_skillEffect.FireAction is AttackAction) && (!(_skillEffect.FireAction is RatioDamageAction) && !(_skillEffect.FireAction is UpperLimitAttackAction)) && (!(_skillEffect.FireAction is HealAction) && _skillEffect.AppendAndJudgeAlreadyExeced(_firearmEndTarget.Owner)) || (_skillEffect.TargetBranchId != 0 && _skillEffect.TargetBranchId != _skill.EffectBranchId || _skillEffect.TargetMotionIndex == 1 && _skill.LoopEffectAlreadyDone) || (_modeChangeEndEffect && StopModeChangeEndEffectCalled))
                 return;
             GameObject prefab1 = null;
             //SkillEffectCtrl prefab2 = this.createPrefab(_skillEffect, _skill, _target, ref prefab1);
@@ -831,6 +582,7 @@ namespace Elements
                     var prefab = Owner.IsLeftDir || Owner.IsForceLeftDirOrPartsBoss ? _skillEffect.PrefabLeft : _skillEffect.Prefab;
                     var firearmCtrl = battleManager.GetFirearmCtrl2FromPool(Owner, prefab == null ? "null" : prefab.name);
                     firearmCtrl.SetPossitionAppearanceType(_skillEffect, _target, Owner, _skill);
+#if UNITY_5_3_OR_NEWER
                     try
                     {
                         firearmCtrl.data = prefab
@@ -840,13 +592,37 @@ namespace Elements
                     }
                     catch (Exception e)
                     {
-                        Debug.LogError($"警告：弹道{_skill.SkillId}加载失败，使用旧版弹道可能会导致偏差");
+                        Debug.LogError($"警告：弹道{_skill.SkillId}加载失败{e}，使用旧版弹道可能会导致偏差");
                         firearmCtrl.data = GetPrefabDataBySkillid(_skill.SkillId);
                     }
+#else
+                    firearmCtrl.data = prefab
+                        .GetComponent<FirearmCtrl>().GetPrefabData();
+                    firearmCtrl.position += firearmCtrl.data.initialPosition;
+#endif
                     List<ActionParameter> _actions = new List<ActionParameter>();
                     if (_skillEffect.FireActionId != -1 & actionStart)
                         _actions.Add(_skillEffect.FireAction);
-                    firearmCtrl.Initialize(_firearmEndTarget, _actions, _skill, actionStart ? _skillEffect.FireArmEndEffects : new List<NormalSkillEffect>(), Owner, _skillEffect.Height, _skill.BlackOutTime > 0.0, _skillEffect.IsAbsoluteFireArm, transform.position + (Owner.IsLeftDir ? -1f : 1f) * new Vector3(_skillEffect.AbsoluteFireDistance, 0.0f), _skillEffect.ShakeEffects, _skillEffect.FireArmEndTargetBone);
+                    Vector3 _targetPosition = transform.position + (Owner.IsLeftDir ? -1f : 1f) * new Vector3(_skillEffect.AbsoluteFireDistance, 0.0f);
+                    bool IsAbsoluteFireArm = _skillEffect.IsAbsoluteFireArm;
+                    if (_skillEffect.FireArmEndTarget == eEffectTarget.TARGET_CENTER_FOR_FIREARM)
+                    {
+                        float minx = float.MaxValue;
+                        float maxx = float.MinValue;
+                        foreach (var targetAction in _skillEffect.TargetAction.TargetList)
+                        {
+                            float x = targetAction.GetPosition().x;
+                            if (x < minx)
+                                minx = x;
+                            if (x > maxx)
+                                maxx = x;
+                        }
+                        _targetPosition.x = (minx + maxx) / 2.0f;
+                        // _targetPosition.y = 0.0f;
+                        _targetPosition.z = 0.0f;
+                        IsAbsoluteFireArm = true;
+                    }
+                    firearmCtrl.Initialize(_firearmEndTarget, _actions, _skill, actionStart ? _skillEffect.FireArmEndEffects : new List<NormalSkillEffect>(), Owner, _skillEffect.Height, _skill.BlackOutTime > 0.0, IsAbsoluteFireArm, _targetPosition, _skillEffect.ShakeEffects, _skillEffect.FireArmEndTargetBone);
                     firearmCtrl.OnHitAction = _skillEffect.EffectBehavior != eEffectBehavior.FIREARM ? fctrl =>
                     {
                         for (int index1 = 0; index1 < fctrl.ShakeEffects.Count; ++index1)
@@ -863,6 +639,7 @@ namespace Elements
                     //Debug.Log("生成弹道");
                     break;
                 case eEffectBehavior.WORLD_POS_CENTER:
+                    break;
                     /*switch (_skillEffect.TrackDimension)
                     {
                         case eTrackDimension.X:
@@ -877,6 +654,7 @@ namespace Elements
                     }
                     break;*/
                 case eEffectBehavior.TARGET_CENTER:
+                    break;
                     /*Vector3 vector3_1 = new Vector3();
                     int index2 = 0;
                     for (int count = _skillEffect.TargetAction.TargetList.Count; index2 < count; ++index2)
@@ -884,6 +662,10 @@ namespace Elements
                     prefab2.transform.position = vector3_1;
                     break;*/
                 case eEffectBehavior.SKILL_AREA_RANDOM:
+                    var xRandomData = new RandomData(Owner, _target.Owner, _skill.SkillId, 8, 0);
+                    BattleManager.Random(0.0f, 1.0f, ref xRandomData);
+                    var yRandomData = new RandomData(Owner, _target.Owner, _skill.SkillId, 8, 0);
+                    BattleManager.Random(-1.0f, 1.0f, ref yRandomData);
                     break;
                 /*Vector3 vector3_2 = new Vector3();
                 int attackSide = UnitActionController.GetAttackSide(_skillEffect.TargetAction.Direction, this.Owner);
@@ -921,7 +703,7 @@ namespace Elements
             {
                 while (true)
                 {
-                    time += battleManager.DeltaTime_60fps;
+                    time += BattleManager.DeltaTime_60fps;
                     if (!_skill.Cancel)
                     {
                         if (_delay > (double)time)
@@ -1078,7 +860,12 @@ namespace Elements
         public FirearmCtrl2(string name)
         {
             this.name = name;
+#if !UNITY_5_3_OR_NEWER
+            // Server firearmPrefab is a bare marker object; cloning it only builds one IlEmit method per worker.
+            obj = new GameObject();
+#else
             obj = Object.Instantiate(MyGameCtrl.Instance.firearmPrefab);
+#endif
             // Debug.Log($"[{BattleHeaderController.CurrentFrameCount}] firearm constructing {name}@{GetHashCode():x}.");
         }
 
@@ -1086,7 +873,7 @@ namespace Elements
         {
             Object.Destroy(obj);
         }
-
+#if UNITY_5_3_OR_NEWER
         ~FirearmCtrl2()
         {
             try
@@ -1098,7 +885,7 @@ namespace Elements
 
             }
         }
-
+#endif
         public void ResetParam()
         {
             IsPlaying = true;
@@ -1225,7 +1012,7 @@ namespace Elements
                     yield return null;
                     continue;
                 }
-                float deltaTime = battleManager.DeltaTime_60fps;
+                float deltaTime = BattleManager.DeltaTime_60fps;
                 if (hitFlag)
                 {
                     hitTimer += deltaTime;
@@ -1307,18 +1094,18 @@ namespace Elements
             float _a1 = (float)num3 - num4;
             float _a2 = (float)num3 + num4;
             //Debug.Log(BattleHeaderController.CurrentFrameCount + "-弹道检测：" + num1 + "--" + num2 + "--" + num3+"--"+num4);
-            //if ((double)_a1 >= (double)_b2 && !BattleUtil.Approximately(_a1, _b2) || (double)_a2 <= (double)_b1 && !BattleUtil.Approximately(_a2, _b1))
-            //   return _hitFlag;
-            if (speed.x > 0)
-            {
-                if (_a1 >= (double)_b2 && !BattleUtil.Approximately(_a1, _b2))
-                    return _hitFlag;
-            }
-            else
-            {
-                if (_a2 <= (double)_b1 && !BattleUtil.Approximately(_a2, _b1))
-                    return _hitFlag;
-            }
+            if ((double)_a1 >= (double)_b2 && !BattleUtil.Approximately(_a1, _b2) || (double)_a2 <= (double)_b1 && !BattleUtil.Approximately(_a2, _b1))
+              return _hitFlag;
+            // if (speed.x > 0)
+            // {
+            //     if (_a1 >= (double)_b2 && !BattleUtil.Approximately(_a1, _b2))
+            //         return _hitFlag;
+            // }
+            // else
+            // {
+            //     if (_a2 <= (double)_b1 && !BattleUtil.Approximately(_a2, _b1))
+            //         return _hitFlag;
+            // }
             if ((eMoveTypes)data.MoveType != eMoveTypes.PARABORIC && (eMoveTypes)data.MoveType != eMoveTypes.PARABORIC_ROTATE)
                 return true;
             InFlag = true;

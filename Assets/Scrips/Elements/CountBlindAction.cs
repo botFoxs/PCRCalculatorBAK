@@ -27,22 +27,22 @@ namespace Elements
       Skill _skill,
       float _starttime,
       Dictionary<int, bool> _enabledChildAction,
-      Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+      ValueDictionary _valueDictionary)
     {
       base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
-            double pp = BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel());
+            double pp = BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target);
 
-            if (BattleManager.Random(0.0f, 1f,
-                    new RandomData(_source, _target.Owner, ActionId, 19, (float)pp)) <= (double) BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel()))
+            var randomData = new RandomData(_source, _target.Owner, ActionId, 19, (float)pp);
+            if (BattleManager.Random(0.0f, 1f, ref randomData) <= (double) BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target))
       {
         AppendIsAlreadyExeced(_target.Owner, _num);
         switch ((eCountBlindType)(float)_valueDictionary[eValueNumber.VALUE_1])
         {
           case eCountBlindType.TIME:
-            _target.Owner.SetAbnormalState(_source, UnitCtrl.eAbnormalState.COUNT_BLIND, _valueDictionary[eValueNumber.VALUE_2], this, _skill, 99999f, ActionDetail1);
+            _target.Owner.SetAbnormalState(_source, UnitCtrl.eAbnormalState.COUNT_BLIND, (float)_valueDictionary[eValueNumber.VALUE_2], this, _skill, 99999f, ActionDetail1);
             break;
           case eCountBlindType.COUNT:
-            _target.Owner.SetAbnormalState(_source, UnitCtrl.eAbnormalState.COUNT_BLIND, 90f, this, _skill, _valueDictionary[eValueNumber.VALUE_2], ActionDetail1);
+            _target.Owner.SetAbnormalState(_source, UnitCtrl.eAbnormalState.COUNT_BLIND, 90f, this, _skill, (float)_valueDictionary[eValueNumber.VALUE_2], ActionDetail1);
             break;
         }
       }
@@ -61,7 +61,7 @@ namespace Elements
     public override void SetLevel(float _level)
     {
       base.SetLevel(_level);
-      Value[eValueNumber.VALUE_2] = (float) (MasterData.action_value_2 + MasterData.action_value_3 * _level);
+      Value[eValueNumber.VALUE_2] = (MasterData.action_value_2 + MasterData.action_value_3 * _level);
     }
 
     private enum eCountBlindType

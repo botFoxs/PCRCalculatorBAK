@@ -9,6 +9,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using Cute;
+using Elements.Battle;
 using UnityEngine;
 
 namespace Elements
@@ -195,7 +196,7 @@ namespace Elements
                 }
                 else
                 {
-                    float fnhfjlaenpf = firearmCtrl.battleManager.DeltaTime_60fps;
+                    float fnhfjlaenpf = BattleManager.DeltaTime_60fps;
                     if (hitFlag)
                     {
                         hitTimer += fnhfjlaenpf;
@@ -242,7 +243,7 @@ namespace Elements
                                 }
                                 break;
                         }
-                        if (firearmCtrl.MoveType == eMoveTypes.PARABORIC_ROTATE)
+                        if (firearmCtrl.MoveType == eMoveTypes.PARABORIC_ROTATE && firearmCtrl.particle != null)
                             firearmCtrl.particle.transform.eulerAngles = new Vector3(0.0f, 0.0f, currentTime >= firearmCtrl.duration / 2.0 ? firearmCtrl.easingDownRotate.GetCurVal(fnhfjlaenpf, true) : firearmCtrl.easingUpRotate.GetCurVal(fnhfjlaenpf, true));
                         firearmCtrl.transform.position = b;
                         switch (firearmCtrl.MoveType)

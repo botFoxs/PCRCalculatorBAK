@@ -81,7 +81,7 @@ namespace Elements
           Skill _skill)
         {
             LoopMotionBuffDebuffAction buffDebuffAction = this;
-            float timer = buffDebuffAction.Value[eValueNumber.VALUE_4];
+            float timer = (float)buffDebuffAction.Value[eValueNumber.VALUE_4];
             bool enableTimer = timer > 0.0;
             while (!buffDebuffAction.isActionCancel(_source, _sourceActionController, _skill))
             {
@@ -181,6 +181,37 @@ namespace Elements
             return true;
         }
 
+        public override DoubleWithEx GetActionBaseValue(UnitCtrl _source, eValueNumber _type)
+        {
+            // 默认值
+            DoubleWithEx value = 0.0;
+
+            Value.TryGetValue(_type, out value);
+
+            if (_type != eValueNumber.VALUE_2) // small different
+                return value;
+
+            UnitCtrl.BuffParamKind paramKind = BuffDebuffAction.GetChangeParamKind(ActionDetail1);
+
+            if (!BuffDebuffAction.BUFF_DEBUFF_ENHANCE_TARGET_TYPE.Contains(paramKind))
+                return value;
+
+            if (IsExEquipSkillAction)
+                return value;
+
+            long enhanceZero = 0;
+            if (_source != null)
+            {
+                if (ActionDetail1 % 10 != 1)
+                    enhanceZero = _source.BuffEnhanceZero;
+                else
+                    enhanceZero = _source.DebuffEnhanceZero;
+            }
+
+            double rate = enhanceZero / 10000.0 + 1.0;
+            return value * rate;
+        }
+
         public override void ExecAction(
           UnitCtrl _source,
           BasePartsData _target,
@@ -189,14 +220,14 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+          ValueDictionary _valueDictionary)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
             AppendIsAlreadyExeced(_target.Owner, _num);
             if (triggered)
                 return;
             UnitCtrl.BuffParamKind changeParamKind = BuffDebuffAction.GetChangeParamKind(ActionDetail1);
-            Dictionary<BasePartsData, FloatWithEx> dictionary = new Dictionary<BasePartsData, FloatWithEx>();
+            Dictionary<BasePartsData, LongWithEx> dictionary = new Dictionary<BasePartsData, LongWithEx>();
             bool _isDebuf = ActionDetail1 % 10 == 1;
             if (_target.Owner.IsPartsBoss)
             {
@@ -206,8 +237,8 @@ namespace Elements
             else
                 dictionary.Add(_target.Owner.DummyPartsData, BuffDebuffAction.CalculateBuffDebuffParam(_target, _valueDictionary[eValueNumber.VALUE_2], (BuffDebuffAction.eChangeParameterType)(float)_valueDictionary[eValueNumber.VALUE_1], changeParamKind, _isDebuf));
             //_target.Owner.SetBuffParam(UnitCtrl.BuffParamKind.NUM, dictionary, 0.0f, 0, null, true, eEffectType.COMMON, !_isDebuf, false);
-            _target.Owner.SetBuffParam(UnitCtrl.BuffParamKind.NUM, changeParamKind, dictionary, 0f, 0, null, _despelable: true, eEffectType.COMMON, !_isDebuf, _additional: false, _isShowIcon: false);
-            _target.Owner.EnableBuffParam(changeParamKind, dictionary, _enable: true, _source, !_isDebuf, _additional: false);
+            _target.Owner.SetBuffParam(UnitCtrl.BuffParamKind.NUM, changeParamKind, dictionary, 0f, 0, _source, _despelable: true, eEffectType.COMMON, !_isDebuf, _additional: false, _isShowIcon: false);
+            _target.Owner.EnableBuffParam(changeParamKind, dictionary, _enable: true, _source, !_isDebuf, _additional: false, _triggerCall: TriggerCall);
 
             //_target.Owner.EnableBuffParam(changeParamKind, dictionary, true, _source, !_isDebuf, false, 90);
             if (ActionDetail2 == 1)
@@ -231,15 +262,15 @@ namespace Elements
         public override void SetLevel(float _level)
         {
             base.SetLevel(_level);
-            Value[eValueNumber.VALUE_2] = (float)(MasterData.action_value_2 + MasterData.action_value_3 * _level);
-            Value[eValueNumber.VALUE_4] = (float)(MasterData.action_value_4 + MasterData.action_value_5 * _level);
+            Value[eValueNumber.VALUE_2] = MasterData.action_value_2 + MasterData.action_value_3 * _level;
+            Value[eValueNumber.VALUE_4] = MasterData.action_value_4 + MasterData.action_value_5 * _level;
         }
 
         private class BuffDebuffData
         {
             public UnitCtrl Target { get; set; }
 
-            public Dictionary<BasePartsData, FloatWithEx> Value { get; set; }
+            public Dictionary<BasePartsData, LongWithEx> Value { get; set; }
 
             public UnitCtrl.BuffParamKind BuffParamKind { get; set; }
         }

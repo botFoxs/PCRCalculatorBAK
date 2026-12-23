@@ -31,7 +31,7 @@ namespace Elements
       Skill _skill,
       float _starttime,
       Dictionary<int, bool> _enabledChildAction,
-      Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+      ValueDictionary _valueDictionary)
     {
       base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
       if (_target.Owner.IsAbnormalState(UnitCtrl.eAbnormalState.NO_DAMAGE_MOTION))
@@ -46,7 +46,7 @@ namespace Elements
     public override void SetLevel(float _level)
     {
       base.SetLevel(_level);
-      Value[eValueNumber.VALUE_1] = (float) (double) MasterData.action_value_1;
+      Value[eValueNumber.VALUE_1] = (double) MasterData.action_value_1;
     }
 
     private void damageTarget(
@@ -65,6 +65,7 @@ namespace Elements
         CriticalRate = -1f,
         IgnoreDef = true,
         CriticalDamageRate = 0.0f,
+        // TargetIncludeMyTeam = _target.Owner.IsOther == _source.IsOther,
         ActionType = eActionType.FORCE_HP_CHANGE
       };
       _target.Owner.SetDamage(_damageData, true, ActionId, OnDamageHit, _skill: _skill, _energyAdd: isEnergyGainEnabled, _onDefeat: OnDefeatEnemy, _damageWeight: ActionExecTimeList[_num].Weight, _damageWeightSum: ActionWeightSum, _energyChargeMultiple: EnergyChargeMultiple);
@@ -73,7 +74,7 @@ namespace Elements
         private void recoverTarget(UnitCtrl _source, BasePartsData _target, int _hpDiff)
         {
             int num = Mathf.Min(_hpDiff, (int)(_target.Owner.MaxHp - (long)_target.Owner.Hp));
-            _target.Owner.SetRecovery(num, UnitCtrl.eInhibitHealType.NO_EFFECT, _source, _isEffect: (EffectType == eEffectType.COMMON), _target: _target);
+            _target.Owner.SetRecovery(num, 0, UnitCtrl.eInhibitHealType.NO_EFFECT, _source, _isEffect: (EffectType == eEffectType.COMMON), _target: _target);
         }
     }
 }

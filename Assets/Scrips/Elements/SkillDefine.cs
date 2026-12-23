@@ -17,6 +17,48 @@ namespace Elements
         public const int UPGRADE_SKILL_NUM = 10;
         private const float NO_DISPLAY = 0.0f;
         private const float NO_VALUE_DISPLAY = -1f;
+
+        public enum eSkillEvolutionType
+        {
+          NORMAL = 0,
+          EVOLUTION = 1,
+          REVOLUTION = 2,
+        }
+
+
+        public static readonly List<eActionType> TALENT_CONSIDER_DAMAGE_ACTION = new List<eActionType>
+        {
+            eActionType.ATTACK,
+            eActionType.SLIP_DAMAGE,
+            eActionType.ENCHANT_STRIKE_BACK,
+            eActionType.ATTACK_FIELD,
+            eActionType.UPPER_LIMIT_ATTACK,
+            eActionType.DAMAGE_BY_ATTACK,
+        };
+
+    public static readonly List<eActionType> IGNORE_DAMAGE_CUT_ACTION = new List<eActionType>
+    {
+            eActionType.DESTROY,
+            eActionType.FORCE_HP_CHANGE,
+            eActionType.CONVERT_DAMAGE_OVER_TIME
+    };
+
+          public static readonly List<eActionType> CONVERT_DAMAGE_OVER_TIME_TARGET_ACTION = new List<eActionType>
+          {
+              eActionType.ATTACK,
+              eActionType.ENCHANT_STRIKE_BACK,
+              eActionType.ATTACK_FIELD,
+              eActionType.UPPER_LIMIT_ATTACK,
+
+          };
+          public static readonly List<eActionType> IGNORE_RESET_DAMAGE_NUM_POS_ACTION = new List<eActionType>
+          {
+              eActionType.ATTACK_FIELD,
+              eActionType.SLIP_DAMAGE,
+              eActionType.CONVERT_DAMAGE_OVER_TIME
+          };
+
+
         public static readonly Dictionary<eActionType, Func<List<float>, List<float>, bool, float>> SkillActionDictionary = new Dictionary<eActionType, Func<List<float>, List<float>, bool, float>>
     {
       {
@@ -677,6 +719,106 @@ namespace Elements
             {
                 eActionType.ENVIRONMENT,
                 typeof(EnvironmentAction)
+            },
+            {
+                eActionType.PROTECT,
+                typeof(ProtectAction)
+            },
+            {
+                eActionType.CHANGE_CRITICAL_REFERENCE,
+                typeof(ChangeCriticalReferenceAction)
+            },
+            {
+                eActionType.IF_CONTAINS_UNIT_GROUP,
+                typeof(IfContainsUnitGroupAction)
+            },
+            {
+                eActionType.LIMIT_ENERGY_RECOVER_RATE,
+                typeof(LimitEnergyRecoveryRateAction)
+            },
+            {
+                eActionType.SLIP_DAMAGE_UP,
+                typeof(SlipDamageUpAction)
+            },
+            {
+                eActionType.ALL_UNIT_SEAL_DAMAGE_CUT,
+                typeof(AllUnitSealDamageCutAction)
+            },
+            {
+                eActionType.SEAL_BUFF_DEBUFF,
+                typeof(SealBuffDebuffAction)
+            },
+            {
+                eActionType.ENCHANT_TRIGGER,
+                typeof(EnchantTriggerAction)
+            },
+            {
+                eActionType.TAUNT,
+                typeof(TauntAction)
+            },
+            {
+                eActionType.FORCE_CHANGE_SPEED,
+                typeof(ForceChangeSpeedAction)
+            },
+            {
+                eActionType.GUTS,
+                typeof(GutsAction)
+            },
+            {
+                eActionType.ABNORMAL_STATE_FORCE_HIT,
+                typeof(AbnormalStateForceHitAction)
+            },
+            {
+                eActionType.ENCHANT_PROTECT,
+                typeof(EnchantProtectAction)
+            },
+            {
+                eActionType.AUTO_REVIVAL,
+                typeof(AutoRevivalAction)
+            },
+            {
+                eActionType.HP_LOWER_LIMIT,
+                typeof(HpLowerLimitAction)
+            },
+            {
+                eActionType.DAMAGE_CUT_FOR_SPECIAL_NULLIFICATION,
+                typeof(DamageCutForSpecialNullificationAction)
+            },
+            {
+                eActionType.ETHEREALIZATION,
+                typeof(EtherealizationAction)
+            },
+            {
+                eActionType.TALENT_BONUS_ENHANCE_BUFF_DEBUFF,
+                typeof(TalentBonusEnhanceBuffDebuffAction)
+            },
+            {
+                eActionType.GIVE_VALUE_AS_LABYRINTH_ADDITIVE,
+                typeof(GiveValueAsLabyrinthAdditiveAction)
+            },
+            {
+                eActionType.REDUCE_DAMAGE_BY_HIGHER_DEF,
+                typeof(ReduceDamageHigherDefAction)
+            },
+            {
+                eActionType.EXTEND_SLIP_DAMAGE,
+                typeof(ExtendSlipDamageAction)
+            },
+            {
+                eActionType.CONVERT_DAMAGE_OVER_TIME,
+                typeof(ConvertDamageOverTimeAction)
+            },
+            {
+                eActionType.ADD_ABNORMAL_EFFECT_TIME,
+                typeof(AddAbnormalEffectTimeAction)
+            },
+            {
+                eActionType.TRANSCEND_DAMAGE,
+                typeof(TranscendDamageAction)
+            },
+            {
+                eActionType.ENCHANT_UB_TRIGGER_SEAL,
+                typeof(EnchantUbTriggerSealAction)
             }
         };
         public static readonly Dictionary<eActionType, bool> ProtectEnableDic = new Dictionary<eActionType, bool>
@@ -778,6 +920,31 @@ namespace Elements
           { (eActionType)106, false },
           { (eActionType)107, false },
           { (eActionType)108, false },
+          { (eActionType)109, false },
+          { (eActionType)110, true },
+          { (eActionType)111, false },
+          { (eActionType)112, false },
+          { (eActionType)113, false },
+          { (eActionType)114, false },
+          { (eActionType)115, true },
+          { (eActionType)116, false },
+          { (eActionType)117, true },
+          { (eActionType)118, false },
+          { (eActionType)119, false },
+          { (eActionType)121, false },
+          { (eActionType)122, false },
+          { (eActionType)123, false },
+          { (eActionType)124, false },
+          { (eActionType)125, false },
+          { (eActionType)126, false },
+          { (eActionType)127, false },
+          { (eActionType)128, false },
+          { (eActionType)129, false },
+          { (eActionType)130, false },
+          { (eActionType)131, false },
+          { (eActionType)132, false },
+          { (eActionType)133, false },
+          { (eActionType)134, false },
         };
 
         /*public static readonly Dictionary<int, eUbResponceVoiceType> UbResponceVoiceDictionary = new Dictionary<int, eUbResponceVoiceType>()

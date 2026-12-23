@@ -6,6 +6,7 @@
 
 using System.Collections;
 using System.Collections.Generic;
+using Elements.Battle;
 
 namespace Elements
 {
@@ -43,11 +44,11 @@ namespace Elements
       Skill _skill,
       float _starttime,
       Dictionary<int, bool> _enabledChildAction,
-      Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+      ValueDictionary _valueDictionary)
     {
         base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
         _target.Owner.AppendCoroutine(
-            this.updateCountDown(_valueDictionary[eValueNumber.VALUE_1], null, _target.Owner, _skill,
+            this.updateCountDown((float)_valueDictionary[eValueNumber.VALUE_1], null, _target.Owner, _skill,
                 _sourceActionController, _source), ePauseType.SYSTEM);
         /*
         for (int index = 0; index < this.ActionEffectList.Count; ++index)
@@ -87,7 +88,7 @@ namespace Elements
         }
         else
         {
-          timer -= countDownAction.battleManager.DeltaTime_60fps;
+          timer -= BattleManager.DeltaTime_60fps;
           //_countDownEffect.SetDamageText((int) timer);
           yield return null;
         }
@@ -119,7 +120,7 @@ namespace Elements
       float time = _endEffect.Time;
       while ((double) time > 0.0)
       {
-        time -= countDownAction.battleManager.DeltaTime_60fps;
+        time -= BattleManager.DeltaTime_60fps;
         yield return (object) null;
       }
       GameObject MDOJNMEMHLN = _target.IsLeftDir ? _endEffect.PrefabLeft : _endEffect.Prefab;

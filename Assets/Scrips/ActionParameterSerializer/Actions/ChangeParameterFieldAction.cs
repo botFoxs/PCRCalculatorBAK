@@ -3,6 +3,8 @@ namespace ActionParameterSerializer.Actions
     public class ChangeParameterFieldAction : AuraAction
     {
 
+        protected override int ChangeParameterType => actionDetail2;
+
         public
             override void childInit()
         {
@@ -11,34 +13,27 @@ namespace ActionParameterSerializer.Actions
             actionValues.Add(new ActionValue(actionValue1, actionValue2, null));
             durationValues.Clear();
             durationValues.Add(new ActionValue(actionValue3, actionValue4, null));
-            base.percentModifier = actionDetail2 == 2 ? PercentModifier.percent : PercentModifier.number;
         }
 
         public
             override string localizedDetail(int level, Property property)
         {
-            if (targetParameter.targetType == TargetType.absolute)
+            int talentId = (int)actionValue7.value;
+            string side = Utils.GetString(actionDetail1 % 10 == 1 ? "enemy" : "friendly");
+            if (talentId != 0)
             {
-                return Utils.JavaFormat(Utils.GetString("Summon_a_field_of_radius_d1_to_s2_s3_s4_s5_for_s6_sec"),
-                    (int)actionValue5.value,
-                    auraActionType.description(),
-                    targetParameter.buildTargetClause(),
-                    buildExpression(level, RoundingMode.UP, property),
-                    auraType.description(),
-                    buildExpression(level, durationValues, RoundingMode.UNNECESSARY, property),
-                    percentModifier.description());
+                side = Utils.JavaFormat(Utils.GetString("Field_s1_targets_with_s2_talent"),
+                    side, ((PCRCaculator.Battle.Talent)talentId).description());
             }
-            else
-            {
-                return Utils.JavaFormat(Utils.GetString("Summon_a_field_of_radius_d1_at_position_of_s2_to_s3_s4_s5_for_s6_sec"),
-                    (int)actionValue5.value,
-                    targetParameter.buildTargetClause(),
-                    auraActionType.description(),
-                    buildExpression(level, RoundingMode.UP, property),
-                    auraType.description(),
-                    buildExpression(level, durationValues, RoundingMode.UNNECESSARY, property),
-                    percentModifier.description());
-            }
+
+            string duration = buildExpression(level, durationValues, RoundingMode.UNNECESSARY, property);
+            string center = targetParameter.targetType == TargetType.absolute
+                ? Utils.JavaFormat(Utils.GetString("Field_with_radius_s"), actionValue5.valueString(), duration)
+                : Utils.JavaFormat(Utils.GetString("Field_at_s1_with_radius_s2"), targetParameter.buildTargetClause(),
+                    actionValue5.valueString(), duration);
+            return center + Utils.JavaFormat(Utils.GetString("Field_changes_s1_s2_s3"),
+                auraActionType.description(), side, describeValueReference(buildExpression(level, RoundingMode.UP, property)),
+                percentModifier.description(), auraType.description());
         }
     }
 }

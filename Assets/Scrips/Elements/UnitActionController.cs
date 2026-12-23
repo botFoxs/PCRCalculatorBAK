@@ -15,6 +15,7 @@ using PCRCaculator.Battle;
 using PCRCaculator.Guild;
 using Spine;
 using UnityEngine;
+using Debug = UnityEngine.Debug;
 
 namespace Elements
 {
@@ -31,13 +32,24 @@ namespace Elements
         public List<Skill> UnionBurstEvolutionList;
         public List<Skill> MainSkillEvolutionList;
         public List<Skill> SubUnionBurstList;
+        public List<Skill> MainSkillRevolutionList;
+        public List<Skill> SpecialSkillRevolutionList;
+
         public Skill Annihilation;
+#if ENABLE_THREADING
+        private BattleManager staticBattleManager;
+#else
         //private static Yggdrasil<UnitActionController> staticSingletonTree;
         private static BattleManager staticBattleManager;
+#endif
 
         private IBattleCameraEffectForUnitActionController battleCameraEffect;
         //private static BMIOELFOCPE staticBattleCameraEffect;
+#if ENABLE_THREADING
+        private BattleEffectPoolInterface staticBattleEffectPool;
+#else
         private static BattleEffectPoolInterface staticBattleEffectPool;
+#endif
         //private static JFJNEHKINFI staticBattleTimeScale;
         public const long ACTION_ID_OFFSET = 100;
         private const int ACTION_ID_OFFSET_FOR_CHARA_ID = 10000;
@@ -83,15 +95,6 @@ namespace Elements
 
         public List<PrincessSkillMovieData> GetPrincessFormMovieData(int _skillId) => skillDictionary[_skillId].PrincessSkillMovieDataList;
 
-        public static void StaticRelease()
-        {
-            //UnitstaticSingletonTree = (Yggdrasil<UnitActionController>) null;
-            staticBattleManager = null;
-            //UnitstaticBattleCameraEffect = (BMIOELFOCPE) null;
-            staticBattleEffectPool = null;
-            //UnitstaticBattleTimeScale = (JFJNEHKINFI) null;
-        }
-
         private void OnDestroy()
         {
             AttackDetail = null;
@@ -100,6 +103,8 @@ namespace Elements
             MainSkillList = null;
             SpecialSkillList = null;
             SpecialSkillEvolutionList = null;
+            MainSkillRevolutionList = null;
+            SpecialSkillRevolutionList = null;
             Owner = null;
             skillDictionary = null;
         }
@@ -140,29 +145,21 @@ namespace Elements
             attackAction.TargetWidth = Owner.SearchAreaSize;
             attackAction.Direction = DirectionType.FRONT;
             attackAction.ActionType = eActionType.ATTACK;
-            attackAction.Value = new Dictionary<eValueNumber, FloatWithEx>(new eValueNumber_DictComparer())
-      {
-        {
-          eValueNumber.VALUE_1,
-          0.0f
-        },
-        {
-          eValueNumber.VALUE_3,
-          1f
-        }
-      };
+            attackAction.Value = new ValueDictionary();
+            attackAction.Value.Add(eValueNumber.VALUE_1, 0.0);
+            attackAction.Value.Add(eValueNumber.VALUE_3, 1.0);
             attackAction.ActionDetail1 = _owner.AtkType;
             float num = 0.0f;
             if (UseDefaultDelay && BattleDefine.WEAPON_HIT_DELAY_DIC.TryGetValue(_initializeAttackOnly ? _seOwner.WeaponMotionType : Owner.WeaponMotionType, out num))
             {
                 attackAction.ActionExecTimeList = new List<ActionExecTime>
                 {
-          new ActionExecTime
-          {
-            Weight = 1f,
-            DamageNumType = eDamageEffectType.NORMAL
-          }
-        };
+                    new ActionExecTime
+                    {
+                        Weight = 1f,
+                        DamageNumType = eDamageEffectType.NORMAL
+                    }
+                };
                 attackAction.ExecTime = new float[1] { num };
                 attackAction.ActionWeightSum = 1f;
             }
@@ -255,6 +252,15 @@ namespace Elements
                     skillDictionary.Add(skillEvolutionIds1[index1], MainSkillEvolutionList[index1]);
                 }
             }
+            List<int> mainSkillRevolutionIds = skillData.MainSkillRevolutionIdList;
+            for (int index1 = 0; index1 < mainSkillRevolutionIds.Count; ++index1)
+            {
+                if (MainSkillRevolutionList != null && index1 < MainSkillRevolutionList.Count)
+                {
+                    MainSkillRevolutionList[index1].SkillNum = index1 + 1;
+                    skillDictionary.Add(mainSkillRevolutionIds[index1], MainSkillRevolutionList[index1]);
+                }
+            }
             List<int> spSkillIds = skillData.SpSkillIds;
             int index4 = 0;
             for (int count = spSkillIds.Count; index4 < count && spSkillIds[index4] != 0; ++index4)
@@ -271,6 +277,19 @@ namespace Elements
                 {
                     SpecialSkillEvolutionList[index1].SkillNum = index1 + 1;
                     skillDictionary.Add(key, SpecialSkillEvolutionList[index1]);
+                    Owner.SkillLevels[key] = Owner.Level;
+                }
+                else
+                    break;
+            }
+            List<int> spSkillRevolutionIds = skillData.SpecialSkillRevolutionIdList;
+            for (int index1 = 0; index1 < spSkillRevolutionIds.Count; ++index1)
+            {
+                int key = spSkillRevolutionIds[index1];
+                if (key != 0)
+                {
+                    SpecialSkillRevolutionList[index1].SkillNum = index1 + 1;
+                    skillDictionary.Add(key, SpecialSkillRevolutionList[index1]);
                     Owner.SkillLevels[key] = Owner.Level;
                 }
                 else
@@ -440,6 +459,93 @@ namespace Elements
             }
         }
 
+        public Skill CreateLabyrinthRelicSkill(int skillId, int level)
+        {
+            var manager = MainManager.Instance;
+            if (manager == null || !manager.SkillDataDic.TryGetValue(skillId, out var data))
+            {
+                Debug.LogError($"遗物技能{skillId}不存在");
+                return null;
+            }
+
+            var skillParameter = new MasterSkillData.SkillData(data);
+            var skill = new Skill
+            {
+                SkillId = skillParameter.SkillId,
+                skillAreaWidth = skillParameter.skill_area_width == 0 ? Owner.SearchAreaSize : skillParameter.skill_area_width,
+                CastTime = (float)(double)skillParameter.skill_cast_time,
+                UnionBurstCoolDownTime = (float)(double)skillParameter.boss_ub_cool_time,
+                SkillName = skillParameter.Name,
+                AnimId = eSpineCharacterAnimeId.NONE,
+                ActionParameters = new List<ActionParameter>()
+            };
+
+            if (manager.SkillNameAndDescribe_cn.TryGetValue(skill.SkillId, out string[] names))
+                skill.SkillName = names[0];
+
+            foreach (var actionData in skillParameter.ActionDataList)
+                skill.ActionParameters.Add(createLabyrinthRelicActionParameter(actionData));
+
+            dependActionSolve(skill);
+            initializeAction(skill);
+            execActionOnStart(skill);
+            skill.SetLevel(level);
+            skillDictionary[skill.SkillId] = skill;
+            return skill;
+        }
+
+        private ActionParameter createLabyrinthRelicActionParameter(MasterSkillAction.SkillAction actionParam)
+        {
+            if (!SkillDefine.SkillActionTypeDictionary.ContainsKey((eActionType)actionParam.action_type))
+                throw new Exception($"动作{actionParam.action_id}类型{actionParam.action_type}未实现");
+
+            var actionParameter = Activator.CreateInstance(SkillDefine.SkillActionTypeDictionary[(eActionType)actionParam.action_type]) as ActionParameter;
+            actionParameter.TargetSort = (PriorityPattern)actionParam.target_type;
+            actionParameter.TargetNth = actionParam.target_number;
+            actionParameter.TargetNum = actionParam.target_count;
+            actionParameter.TargetWidth = actionParam.target_range <= 0 ? Owner.SearchAreaSize : actionParam.target_range;
+            actionParameter.ActionType = (eActionType)actionParam.action_type;
+            actionParameter.ActionDetail1 = actionParam.action_detail_1;
+            actionParameter.ActionDetail2 = actionParam.action_detail_2;
+            actionParameter.ActionDetail3 = actionParam.action_detail_3;
+            actionParameter.Value = new ValueDictionary();
+            actionParameter.Value.Add(eValueNumber.VALUE_1, actionParam.action_value_1);
+            actionParameter.Value.Add(eValueNumber.VALUE_2, actionParam.action_value_2);
+            actionParameter.Value.Add(eValueNumber.VALUE_3, actionParam.action_value_3);
+            actionParameter.Value.Add(eValueNumber.VALUE_4, actionParam.action_value_4);
+            actionParameter.Value.Add(eValueNumber.VALUE_5, actionParam.action_value_5);
+            actionParameter.Value.Add(eValueNumber.VALUE_6, actionParam.action_value_6);
+            actionParameter.Value.Add(eValueNumber.VALUE_7, actionParam.action_value_7);
+            actionParameter.MasterData = actionParam;
+
+            var execTimes = GetLabyrinthRelicActionExecTimes(actionParam.action_id);
+            actionParameter.ExecTime = execTimes.ToArray();
+            actionParameter.ActionExecTimeList = execTimes.Select(_ => new ActionExecTime()).ToList();
+            actionParameter.ActionWeightSum = actionParameter.ActionExecTimeList.Count;
+            actionParameter.ActionEffectList = new List<NormalSkillEffect>();
+            actionParameter.ActionSubEffectList = new List<NormalSkillEffect>();
+            actionParameter.DepenedActionId = actionParam.DependActionId;
+            actionParameter.ActionId = actionParam.action_id;
+            actionParameter.TargetList = new List<BasePartsData>();
+            actionParameter.ActionChildrenIndexes = new List<int>();
+            actionParameter.TargetAssignment = (eTargetAssignment)actionParam.target_assignment;
+            actionParameter.Direction = (DirectionType)actionParam.target_area;
+            return actionParameter;
+        }
+
+        private static List<float> GetLabyrinthRelicActionExecTimes(int actionId)
+        {
+            var actionExecTimeDictionary = MainManager.Instance?.RelicActionExecTimeDic;
+            if (actionExecTimeDictionary != null &&
+                actionExecTimeDictionary.TryGetValue(actionId, out var execTimes) &&
+                execTimes != null)
+            {
+                return execTimes.Select(x => (float)x.exec_time).ToList();
+            }
+
+            return new List<float>();
+        }
+
         private void dependActionSolve(Skill skill)
         {
             for (int index1 = 0; index1 < skill.ActionParameters.Count; ++index1)
@@ -526,7 +632,7 @@ namespace Elements
                 _skill.SkillEffects[index].AlreadyFireArmExecedData = new Dictionary<UnitCtrl, bool>();
                 _skill.SkillEffects[index].AlreadyFireArmExecedKeys = new List<UnitCtrl>();
             }
-            _skill.DamagedPartsList = new List<BasePartsData>();
+            _skill.DamagedPartsList.Clear();
         }
 
         private void execActionOnWaveStart(Skill _skill)
@@ -540,7 +646,7 @@ namespace Elements
             for (int index = 0; index < _skill.ActionParameters.Count; ++index)
                 _skill.ActionParameters[index].Initialize(Owner);
         }
-        private void actionStartFirstProcess(Skill _skill, out bool _hasNoTarget)
+        private void actionStartFirstProcess(Skill _skill, out bool _hasNoTarget, bool _resetActionTriggerOnly)
         {
             //IL_0064: Unknown result type (might be due to invalid IL or missing references)
             //IL_017a: Unknown result type (might be due to invalid IL or missing references)
@@ -588,6 +694,11 @@ namespace Elements
             for (int i = 0; i < _skill.ActionParameters.Count; i++)
             {
                 ActionParameter actionParameter = _skill.ActionParameters[i];
+
+                if (_resetActionTriggerOnly && !actionParameter.NoDelayExecByTriggerOnly)
+                {
+                    continue;
+                }
                 actionParameter.IdOffsetDictionary = new Dictionary<BasePartsData, long>();
                 actionParameter.CancelByIfForAll = false;
                 actionParameter.AdditionalValue = null;
@@ -611,7 +722,7 @@ namespace Elements
                     switch (actionParameter.ActionDetail1)
                     {
                         case 2:
-                            basePosition = transform.position + new Vector3((float)((!Owner.IsLeftDir) ? 1 : (-1)) * actionParameter.Value[eValueNumber.VALUE_1] / 540f, 0f);
+                            basePosition = transform.position + new Vector3((float)((float)((!Owner.IsLeftDir) ? 1 : (-1)) * actionParameter.Value[eValueNumber.VALUE_1] / 540f), 0f);
                             break;
                         case 1:
                             if (actionParameter.TargetList.Count == 0)
@@ -622,7 +733,7 @@ namespace Elements
                             break;
                         case 3:
                             basePosition = transform.position;
-                            position = (Owner.IsLeftDir ? (-1f) : 1f) * actionParameter.Value[eValueNumber.VALUE_1];
+                            position = (float)((Owner.IsLeftDir ? (-1f) : 1f) * actionParameter.Value[eValueNumber.VALUE_1]);
                             break;
                         case 4:
                             if (actionParameter.TargetList.Count == 0)
@@ -648,9 +759,27 @@ namespace Elements
             }
         }
 
+        // RVA: 0x21A9054 Offset: 0x21A9054 VA: 0x21A9054
+        public void SetAttackValue(long _additionalAttackEnhance)
+        {
+            if (Attack == null || Attack.ActionParameters == null)
+            {
+                return;
+            }
+
+            foreach (ActionParameter actionParameter in Attack.ActionParameters)
+            {
+                if (actionParameter != null && actionParameter.Value != null)
+                {
+                    actionParameter.Value[eValueNumber.VALUE_3] = _additionalAttackEnhance / 10000.0f + 1.0f;
+                    // TODO strange of overwriting this value find the reason
+                }
+            }
+        }
+
         public void ExecExSkill(Skill _skill)
         {
-            actionStartFirstProcess(_skill, out var _);
+            actionStartFirstProcess(_skill, out var _, false);
             _skill.ReadySkill();
             _skill.AweValue = Owner.CalcAweValue(false, false);
             for (int i = 0; i < _skill.ActionParameters.Count; i++)
@@ -668,6 +797,141 @@ namespace Elements
                 }
             }
         }
+
+        // RVA: 0x35B5C08 Offset: 0x35B5C08 VA: 0x35B5C08
+        public void ExecSkillWithTargetId(Skill _skill, int _actionId)
+        {
+            bool hasNoTarget = false;
+            actionStartFirstProcess(_skill, out hasNoTarget, true);
+            _skill.ReadySkill();
+            _skill.AweValue = Owner.CalcAweValue(false, false);
+            for(int i = 0; i < _skill.ActionParameters.Count; i++)
+            {
+                ActionParameter actionParameter = _skill.ActionParameters[i];
+                actionParameter.ReadyAction(Owner, this, _skill);
+                if (!(_skill.HasParentIndexes.Contains(i) || actionParameter.ReferencedByReflection)
+                && !actionParameter.ReferencedByEffect
+                && actionParameter.ActionId == _actionId)
+                {
+                    foreach (var target in actionParameter.TargetList)
+                    {
+                        actionParameter.AppendTargetNum(target.Owner, 0);
+                        ExecAction(actionParameter, _skill, target, 0, 0f, true);
+                    }
+                }
+            }
+        } 
+
+        // RVA: 0x35B5F28 Offset: 0x35B5F28 VA: 0x35B5F28
+        public void ExecSkillWithTargetPartsAndActionList(
+            Skill _skill,
+            BasePartsData _targetParts,
+            List<ActionParameter> _actionList,
+            bool _considerTargetAssignment)
+        {
+            bool hasNoTarget = false;
+            actionStartFirstProcess(_skill, out hasNoTarget, true);
+            _skill.ReadySkill();
+            _skill.AweValue = Owner.CalcAweValue(false, false);
+
+            for (int i = 0; i < _actionList.Count; i++)
+            {
+                ActionParameter actionParameter = _actionList[i];
+                actionParameter.ReadyAction(Owner, this, _skill);
+                if ((_skill.HasParentIndexes.Contains(i) && !actionParameter.ReferencedByReflection) || actionParameter.ReferencedByEffect)
+                {
+                    continue;
+                }
+                if (!_considerTargetAssignment || actionParameter.TargetAssignment == eTargetAssignment.OTHER_SIDE)
+                {
+                    if (!_targetParts.Owner.IsStealth
+                        && (actionParameter.TargetAssignment != eTargetAssignment.OTHER_SIDE
+                            || !_targetParts.Owner.IsSpyOrEtherialization(Owner)))
+                    {
+                        actionParameter.AppendTargetNum(_targetParts.Owner, 0);
+                        ExecAction(actionParameter, _skill, _targetParts, 0, 0f, true);
+                    }
+                }
+                else
+                {
+                    foreach (var target in actionParameter.TargetList)
+                    {
+                        actionParameter.AppendTargetNum(target.Owner, 0);
+                        ExecAction(actionParameter, _skill, target, 0, 0f, true);
+                    }
+                }
+            }
+        }
+
+        // RVA: 0x35B62E0 Offset: 0x35B62E0 VA: 0x35B62E0
+        public void ExecSkillWithTargetParts(Skill _skill, BasePartsData _parts)
+        {
+            bool hasNoTarget = false;
+            actionStartFirstProcess(_skill, out hasNoTarget, false);
+
+            if (_skill == null)
+                return;
+                
+            _skill.ReadySkill();
+
+            _skill.AweValue = _parts.Owner.CalcAweValue(false, false);
+            
+            foreach (var actionParam in _skill.ActionParameters)
+            {
+                actionParam.ReadyAction(_parts.Owner, this, _skill);
+                
+                if (actionParam.ActionType == eActionType.IF_FOR_ALL) 
+                {
+                    if (actionParam.TargetAssignment == eTargetAssignment.OTHER_SIDE) 
+                    {
+                        var owner = _parts.Owner;
+                        actionParam.AppendTargetNum(owner, 0);
+                        ExecAction(actionParam, _skill, _parts, 0, 0f, true);
+                    }
+                    else
+                    {
+                        foreach (var targetPart in actionParam.TargetList)
+                        {
+                            var targetOwner = targetPart.Owner;
+                            actionParam.AppendTargetNum(targetOwner, 0);
+                            ExecAction(actionParam, _skill, targetPart, 0, 0f, true);
+                        }
+                    }
+                }
+            }
+            
+            for (int i = 0; i < _skill.ActionParameters.Count; i++)
+            {
+                var actionParam = _skill.ActionParameters[i];
+                
+                if (actionParam.ActionType == eActionType.IF_FOR_ALL || actionParam.CancelByIfForAll)
+                    continue;
+                    
+                bool isParentAction = _skill.HasParentIndexes?.Contains(i) ?? false;
+                
+                if (!isParentAction && !actionParam.ReferencedByReflection && !actionParam.ReferencedByEffect)
+                {
+                    if (actionParam.TargetAssignment == eTargetAssignment.OTHER_SIDE)
+                    {
+                        var targetAbnormal = _parts.Owner;
+                        if (!_parts.Owner.IsStealth && !targetAbnormal.IsSpyOrEtherialization(Owner))
+                        {
+                            actionParam.AppendTargetNum(_parts.Owner, 0);
+                            ExecAction(actionParam, _skill, _parts, 0, 0f, true);
+                        }
+                    }
+                    else
+                    {
+                        foreach (var targetPart in actionParam.TargetList)
+                        {
+                            var targetOwner = targetPart.Owner;
+                            actionParam.AppendTargetNum(targetOwner, 0);
+                            ExecAction(actionParam, _skill, targetPart, 0, 0f, true);
+                        }
+                    }
+                }
+            }
+        }        
 
         private void createActionValue(
           MasterSkillData.SkillData skillParameter,
@@ -688,14 +952,14 @@ namespace Elements
             actionParameter.ActionDetail1 = actionParam.action_detail_1;
             actionParameter.ActionDetail2 = actionParam.action_detail_2;
             actionParameter.ActionDetail3 = actionParam.action_detail_3;
-            actionParameter.Value = new Dictionary<eValueNumber, FloatWithEx>(new eValueNumber_DictComparer());
-            actionParameter.Value.Add(eValueNumber.VALUE_1, (float)(double)actionParam.action_value_1);
-            actionParameter.Value.Add(eValueNumber.VALUE_2, (float)(double)actionParam.action_value_2);
-            actionParameter.Value.Add(eValueNumber.VALUE_3, (float)(double)actionParam.action_value_3);
-            actionParameter.Value.Add(eValueNumber.VALUE_4, (float)(double)actionParam.action_value_4);
-            actionParameter.Value.Add(eValueNumber.VALUE_5, (float)(double)actionParam.action_value_5);
-            actionParameter.Value.Add(eValueNumber.VALUE_6, (float)(double)actionParam.action_value_6);
-            actionParameter.Value.Add(eValueNumber.VALUE_7, (float)(double)actionParam.action_value_7);
+            actionParameter.Value = new ValueDictionary();
+            actionParameter.Value.Add(eValueNumber.VALUE_1, (double)actionParam.action_value_1);
+            actionParameter.Value.Add(eValueNumber.VALUE_2, (double)actionParam.action_value_2);
+            actionParameter.Value.Add(eValueNumber.VALUE_3, (double)actionParam.action_value_3);
+            actionParameter.Value.Add(eValueNumber.VALUE_4, (double)actionParam.action_value_4);
+            actionParameter.Value.Add(eValueNumber.VALUE_5, (double)actionParam.action_value_5);
+            actionParameter.Value.Add(eValueNumber.VALUE_6, (double)actionParam.action_value_6);
+            actionParameter.Value.Add(eValueNumber.VALUE_7, (double)actionParam.action_value_7);
             actionParameter.MasterData = actionParam;
             int index1 = 0;
             if (actionCounter.ContainsKey(actionParameter.ActionType))
@@ -788,8 +1052,19 @@ namespace Elements
                 return false;
             }
 
-            Skill skill = skillDictionary[skillId];
-            actionStartFirstProcess(skill, out var _hasNoTarget);
+            return StartAction(skillId, skillDictionary[skillId]);
+        }
+
+        public bool StartAction(int skillId, Skill skill)
+        {
+            if (skill == null)
+            {
+                MainManager.Instance.WindowConfigMessage("角色" + Owner.UnitId + "的技能" + skillId + "错误！", null);
+                return false;
+            }
+
+            skillDictionary[skillId] = skill;
+            actionStartFirstProcess(skill, out var _hasNoTarget, false);
             bool flag = false;
             List<int> hasParentIndexes = skill.HasParentIndexes;
             if (skill.BlackOutTime > 0f)
@@ -870,7 +1145,7 @@ namespace Elements
             {
                 ActionParameter actionParameter2 = skill.ActionParameters[l];
                 actionParameter2.ReadyAction(Owner, this, skill);
-                if ((!hasParentIndexes.Contains(l) || actionParameter2.ReferencedByReflection) && !actionParameter2.ReferencedByEffect)
+                if ((!hasParentIndexes.Contains(l) || actionParameter2.ReferencedByReflection) && !actionParameter2.ReferencedByEffect && !actionParameter2.IgnoreTriggerCausedByTrigger) // TODO temp fix find real logic
                 {
                     ExecUnitActionWithDelay(actionParameter2, skill, _first: true, _boneCount: true);
                 }
@@ -894,6 +1169,7 @@ namespace Elements
             if (skillId == Owner.UnionBurstSkillId)
             {
                 skillExecData.energy = Owner.lastEnergyBeforeUB;
+#if !NO_PROB_EVENT
                 var e = Owner.lastEnergyBeforeUB;
                 GuildCalculator.Instance.dmglist.Add(new ProbEvent
                 {
@@ -902,6 +1178,7 @@ namespace Elements
                     exp = hash => $"{e.ToExpression(hash)} < 1000",
                     description = $"({BattleHeaderController.CurrentFrameCount}){Owner.UnitNameEx}的UB没开出"
                 });
+#endif
             }
             else
             {
@@ -910,14 +1187,21 @@ namespace Elements
             Owner.SemanOnStartAction?.Invoke(Owner.UnitId, skillExecData.skillID);
             if (!Owner.battleManager.skipping)
                 Owner.NoSkipOnStartAction?.Invoke(Owner.UnitId, skillExecData);
+            MyGameCtrl.Instance.BattleStats.RecordSkillExecStart(
+                Owner,
+                skillExecData.skillID,
+                skillExecData.skillName,
+                skill.ActionParameters.FirstOrDefault()?.ActionId ?? 0);
             Owner.AppendStartSkill(skillId);
             //end added Scripts
+#if !REDUCE_ANALYSE
             Owner.lastCritPoint = new UnitCtrl.CritPoint
             {
                 description = $"{skill.SkillName}唱名",
                 description2 = $"{skill.SkillName}唱名",
                 priority = UnitCtrl.eCritPointPriority.StartSkill,
             };
+#endif
             return true;
         }
         private void searchAndSortTarget(
@@ -967,8 +1251,12 @@ namespace Elements
                 }
                 else if (battleManager.DecoyEnemy != null)
                     basePartsData = battleManager.DecoyEnemy.GetFirstParts(_basePos: Owner.transform.position.x);
+                if (Owner.IsTauntState() && !Owner.IsConfusionOrConvert())
+                {
+                    basePartsData = Owner.TauntSource;
+                }
                 //2022/09/05改
-                if (basePartsData != null && !basePartsData.Owner.IsDead && !basePartsData.Owner.IsAbnormalState(UnitCtrl.eAbnormalState.SPY) && isInActionTargetArea(_skill, _action, _basePosition, _considerBodyWidth, basePartsData))
+                if (basePartsData != null && !basePartsData.Owner.IsDead && !basePartsData.Owner.IsSpyOrEtherialization(this.Owner) && isInActionTargetArea(_skill, _action, _basePosition, _considerBodyWidth, basePartsData))
                 {
                     //if ((double)Mathf.Abs(basePartsData.GetLocalPosition().x - this.transform.localPosition.x) <= (double)_action.TargetWidth + (double)basePartsData.GetBodyWidth() / 2.0 + (double)this.Owner.BodyWidth / 2.0)
                     //if (Mathf.Abs(basePartsData.GetLocalPosition().x - transform.localPosition.x) <= _action.TargetWidth + basePartsData.GetBodyWidth() / 2.0 + Owner.BodyWidth / 2.0)
@@ -1035,7 +1323,7 @@ namespace Elements
                 {
                     if (!BattleHeaderController.Instance.IsPaused)
                         deltaTimeAccumulated += Time.deltaTime;
-                    for (; deltaTimeAccumulated > 0.0; deltaTimeAccumulated -= battleManager.DeltaTime_60fps)
+                    for (; deltaTimeAccumulated > 0.0; deltaTimeAccumulated -= BattleManager.DeltaTime_60fps)
                     {
                         if (!battleManager.BlackoutUnitTargetList.Contains(Owner))
                         {
@@ -1099,7 +1387,7 @@ namespace Elements
             Owner.GetCurrentSpineCtrl().state.TimeScale = 1f;
             while (_annihilationId == Owner.AnnihilationId)
             {
-                for (float num = 0.0f + Time.deltaTime; num > 0.0; num -= battleManager.DeltaTime_60fps)
+                for (float num = 0.0f + Time.deltaTime; num > 0.0; num -= BattleManager.DeltaTime_60fps)
                 {
                     battleCameraEffect.UpdateShake();
                     if (!unitSpineController.IsPlayAnime)
@@ -1230,7 +1518,7 @@ namespace Elements
             yield return null;
             //if (!SingletonMonoBehaviour<BattleHeaderController>.Instance.IsPaused)
             deltaTimeAccumulated += Time.deltaTime;
-            for (; deltaTimeAccumulated > 0.0; deltaTimeAccumulated -= battleManager.DeltaTime_60fps)
+            for (; deltaTimeAccumulated > 0.0; deltaTimeAccumulated -= BattleManager.DeltaTime_60fps)
             {
                 if (!_coroutine.MoveNext())
                     yield break;
@@ -1303,6 +1591,10 @@ namespace Elements
             for (int index = 0; index < _action.TargetList.Count && (index < _action.TargetNum || _action.TargetNum == 0 || index == 0); ++index)
             {
                 BasePartsData target = _action.TargetList[index];
+                if (!_action.AlreadyExecedData.ContainsKey(target.Owner))
+                {
+                    _action.AppendTargetNum(target.Owner, 0);
+                }
                 ExecAction(_action, _skill, target, 0, 0.0f);
             }
         }
@@ -1315,19 +1607,22 @@ namespace Elements
           bool _first = false,
           bool _boneCount = true,
           bool _ignoreCancel = false,
-          BasePartsData _protectedTarget = null // seems not use in clan battle
+          BasePartsData _protectedTarget = null 
           )
         {
-            // if (_target.Owner.ProtectionTargetData != null)
-                // _target.Owner.ProtectionTargetData.DisableIfOwnerDead();
+            if (_action.NoDelayExecByTriggerOnly)
+                yield break;
+
+            if (_target.Owner.ProtectionTargetData != null)
+                _target.Owner.ProtectionTargetData.DisableIfOwnerDead();
             // temporary fix for log barrier skill
             if (_action is LogBarrierAction)
                 _action.ExecTime = new[] { 0f };
-            for (int _num = 0; _num < _action.ExecTime.Length; ++_num)
-            {
-                if (_boneCount)
-                    _action.AppendTargetNum(_target.Owner, _num);
-            }
+            if (_boneCount)
+                for (int _num = 0; _num < _action.ExecTime.Length; ++_num)
+                {
+                        _action.AppendTargetNum(_target.Owner, _num);
+                }
             float time = _first ? _starttime + _skill.CutInSkipTime : _starttime;
             long[] ids = new long[_action.ExecTime.Length];
             for (int i = 0; i < _action.ExecTime.Length; ++i)
@@ -1342,7 +1637,7 @@ namespace Elements
                 float waitTime = _action.ExecTime[i];
                 while (true)
                 {
-                    time += battleManager.DeltaTime_60fps;
+                    time += BattleManager.DeltaTime_60fps;
                     if (_ignoreCancel || !_skill.Cancel && !_action.CancelByIfForAll)
                     {
                         if (waitTime > (double)time && (_action.ActionType != eActionType.TRIGER || _action.ActionDetail1 != 4))
@@ -1360,15 +1655,16 @@ namespace Elements
                 break;
             label_17:
                 ExecAction(_action, _skill, _target, i, time, false, _protectedTarget, false);
-                if ((_action.ActionType != eActionType.CONTINUOUS_ATTACK || _action.ActionDetail1 != 3) && (_action.ActionType != eActionType.MODE_CHANGE || _action.ActionDetail1 == 3))
+                if ((_action.ActionType != eActionType.CONTINUOUS_ATTACK || _action.ActionDetail1 != 3) &&
+                    (_action.ActionType != eActionType.MODE_CHANGE || _action.ActionDetail1 == 3))
                 {
                     _target.Owner.ActionsTargetOnMe.Remove(actionIndivisualId);
                     battleManager.CallbackActionEnd(actionIndivisualId);
+
                 }
-                else if (_action.IdOffsetDictionary.ContainsKey(_target))
-                    _action.IdOffsetDictionary[_target] = ids[i];
                 else
-                    _action.IdOffsetDictionary.Add(_target, ids[i]);
+                    _action.IdOffsetDictionary[_target] = ids[i];
+
                 if (i == _action.ExecTime.Length - 1 && _action.OnActionEnd != null && (_action.ActionType != eActionType.CONTINUOUS_ATTACK && _action.ActionType != eActionType.MOVE))
                     _action.OnActionEnd();
             }
@@ -1391,11 +1687,11 @@ namespace Elements
                 if (action.oppositeAction == null)
                     action.oppositeValue.Clear();
                 else
-                    action.oppositeValue = action.oppositeAction.PrepareActionValue();
+                    action.oppositeValue = action.oppositeAction.PrepareActionValue(Owner);
             }
             
-            var _valueDictionary = action.PrepareActionValue();
-            
+            var _valueDictionary = action.PrepareActionValue(Owner); // TODO may be right: source
+
             bool _last = action.JudgeLastAndNotExeced(target.Owner, num);
             bool _targetOneParts = action.AlreadyExecedData[target.Owner][num].TargetPartsNumber == 1;
             /*if (!target.ResistStatus(action.ActionType, action.ActionDetail1, this.Owner, _last, _targetOneParts, target) && action.JudgeIsAlreadyExeced(target.Owner, num))
@@ -1407,77 +1703,203 @@ namespace Elements
             }*/
             //change start
             BasePartsData currentTarget = target;
+            BasePartsData finalProtectedTarget = _protectedTarget;
+            int actionDetail = (action.ActionType != eActionType.BLIND) ?  action.ActionDetail1 : action.ActionDetail2;
+
             bool hasProtected = _protectedTarget != null;
-            bool isResisted = target.ResistStatus(action.ActionType, action.ActionDetail1, Owner, _last, _targetOneParts, target);
+            bool isResisted = target.ResistStatus(action.ActionType, actionDetail, Owner, _last, _targetOneParts, target, skill);
             bool exec = !isResisted && (hasProtected || action.JudgeIsAlreadyExeced(target.Owner, num));
+#if !REDUCE_ANALYSE
             UnitActionExecData actionExecData = new UnitActionExecData();
             actionExecData.execTime = BattleHeaderController.CurrentFrameCount;
             actionExecData.describe = action.sortinfo;//"执行失败，原因：" + (isResisted?"<color=#FF0000>被抵抗</color>": "<color=#FF0000>已经执行过了</color>");
             actionExecData.actionID = action.ActionId;
             actionExecData.unitid = Owner.UnitId;
             actionExecData.actionType = action.ActionType.GetDescription();
-            actionExecData.targetNames = new List<string> { target.Owner.UnitName };
+            actionExecData.targetNames = new List<string> { currentTarget.Owner.UnitName };
+#endif
             if (exec)
             {
-                if (hasProtected)
+                bool redirectedByProtect = false;
+                if (_protectedTarget != null)
+                {
                     action.SkipAppendIsAlreadyExeced = true;
-                int index = skill.ActionParameters.FindIndex(a => a == action) + 1;
-                int index2 = skill.ActionParameters.Count;
-                if (!battleManager.skipping)
-                    Owner.UIManager.LogMessage("执行技能" + skill.SkillName + "(" + index + "/" + index2 + ")" + ",目标" + target.Owner.UnitName, eLogMessageType.EXEC_ACTION, Owner);
+                }
 
-                var detail = action.GetSkillDetail(Owner);
-                if (!string.IsNullOrEmpty(detail))
-                    actionExecData.describe += $"<color=#c080ff><size=8>{detail}\n</size></color>";
+                if (SkillDefine.ProtectEnableDic[action.ActionType] && (int)action.TargetAssignment == 1 && !_ignoreProtect && currentTarget != null)
+                {
+                    if (skill.ProtectParts.ContainsKey(currentTarget))
+                    {
+                        var protectedValue = skill.ProtectParts[currentTarget];
+                        var ownerUnit = currentTarget.Owner;
+                        if (ownerUnit != null && ownerUnit.ProtectionTargetData != null)
+                        {
+                            // var battleEffectPool = GetBattleEffectPool();
+                            // var battleManager = GetBattleManager();
+                            // ownerUnit.ProtectionTargetData.StartEffect(
+                            // ownerUnit, 
+                            // battleEffectPool, 
+                            // battleManager, 
+                            // action.ActionType);
+                        }
+                        action.ProtectedParts = currentTarget;
+                        action.SkipAppendIsAlreadyExeced = true;
+                        if (protectedValue != null)
+                        {
+                            hasProtected = false;
+                            finalProtectedTarget = currentTarget;
+                            currentTarget = protectedValue;
+                            redirectedByProtect = true;
+                        }
+                        else
+                        {
+                            finalProtectedTarget = null;
+                        }
+                    }
+                    else
+                    {
+                        var ownerUnit = currentTarget.Owner;
+                        if (ownerUnit != null && ownerUnit.ProtectionTargetData != null)
+                        {
+                            if (ownerUnit.ProtectionTargetData.TryExec())
+                            {
+                                // var battleEffectPool = GetBattleEffectPool();
+                                // var battleManager = GetBattleManager();
+                                // ownerUnit.ProtectionTargetData.StartEffect(
+                                // ownerUnit, 
+                                // battleEffectPool, 
+                                // battleManager, 
+                                // action.ActionType);
 
-                action.PreExecAction();
-                action.ExecAction(Owner, target, num, this, skill, starttime, dictionary, 
-                    _valueDictionary,a=> 
-                { 
-                    actionExecData.describe += a;
-                    //if (b > 0)
-                    //    actionExecData.damageList.Add(b);
-                });
+                                currentTarget = ownerUnit.ProtectionTargetData.ProtectionParts;
+                                skill.ProtectParts[target] = currentTarget;
+                                action.ProtectedParts = currentTarget;
+                                action.SkipAppendIsAlreadyExeced = true;
+                                hasProtected = false;
+                                finalProtectedTarget = target;
+                                redirectedByProtect = true;
+
+                                // if (target.Owner != null && target.Owner.ProtectionSourceData != null)
+                                // {
+                                // target.Owner.ProtectionSourceData.StartEffect(
+                                // actualTarget.Owner,
+                                // battleEffectPool,
+                                // battleManager,
+                                // action.ActionType);
+                                // }
+                            }
+                            else
+                            {
+                                finalProtectedTarget = null;
+                            }
+                        }
+                    }
+                }
+
+                if (currentTarget != null && action.AlreadyExecedData != null)
+                {
+                    if (!action.AlreadyExecedData.ContainsKey(currentTarget.Owner) ||
+                        !action.AlreadyExecedData[currentTarget.Owner].ContainsKey(num))
+                    {
+                        action.AppendTargetNum(currentTarget.Owner, num);
+                    }
+                    else
+                    {
+                    }
+                }
+                if (redirectedByProtect && currentTarget != null)
+                {
+                    isResisted = currentTarget.ResistStatus(action.ActionType, actionDetail, currentTarget.Owner, _last, true, currentTarget, skill);
+                    if (isResisted)
+                    {
+                        exec = false;
+                    }
+                }
+                if (exec)
+                {
+#if !REDUCE_ANALYSE
+                    actionExecData.targetNames = new List<string> { currentTarget.Owner.UnitName };
+#endif
+
+                    int index = skill.ActionParameters.FindIndex(a => a == action) + 1;
+                    int index2 = skill.ActionParameters.Count;
+                    if (!battleManager.skipping)
+                    {
+                        var skillName = string.IsNullOrEmpty(skill.SkillName) ? skill.SkillId.ToString() : skill.SkillName;
+                        var targetName = currentTarget.Owner.UnitName;
+                        if (finalProtectedTarget != null)
+                        {
+                            targetName = "由" + finalProtectedTarget.Owner.UnitName + " -> " + targetName;
+                        }
+                        Owner.UIManager.LogMessage("执行技能" + skillName + "(" + index + "/" + index2 + ")" + ",目标" + targetName, eLogMessageType.EXEC_ACTION, Owner);
+                    }
+
+#if !REDUCE_ANALYSE
+                    var detail = action.GetSkillDetail(Owner, skill);
+                    if (!string.IsNullOrEmpty(detail))
+                        actionExecData.describe += $"<color=#c080ff><size=10>{detail}\n</size></color>";
+#endif
+                    action.PreExecAction();
+                    action.ExecAction(Owner, currentTarget, num, this, skill, starttime, dictionary,
+                        _valueDictionary,a=>
+                        {
+#if !REDUCE_ANALYSE
+                        actionExecData.describe += a;
+                        //if (b > 0)
+                        //    actionExecData.damageList.Add(b);
+#endif
+                    });
+                    action.SkipAppendIsAlreadyExeced = false;
+                }
             }
-            else
+            if (!exec)
             {
+                action.SkipAppendIsAlreadyExeced = false;
+#if !REDUCE_ANALYSE
                 actionExecData.describe = "执行失败，原因：" + (isResisted?"<color=#FF0000>被抵抗</color>": "<color=#FF0000>已经执行过了</color>");
+#endif
             }
+#if !REDUCE_ANALYSE
             actionExecData.result = isResisted ? UnitActionExecData.ActionState.MISS : UnitActionExecData.ActionState.NORMAL;
+#endif
             Owner.SemanOnExecAction?.Invoke(Owner.UnitId, skill.SkillId);
+#if !REDUCE_ANALYSE
             if (!Owner.battleManager.skipping)
                 Owner.NoSkipOnExecAction?.Invoke(Owner.UnitId, skill.SkillId, actionExecData);
             var a = skill.ActionParameters.Count(ap => ap.ActionType == action.ActionType);
             var b = skill.ActionParameters.Where(ap => ap.ActionType == action.ActionType).TakeWhile(ap => ap != action).Count();
+
             Owner.lastCritPoint = new UnitCtrl.CritPoint
             {
                 description = $"{skill.SkillName}的{(a == 1 ? "" : $"第{b}个")}{action.ActionType.GetDescription()}执行",
                 description2 = (skill.SkillId == 1 ? Owner.UnitNameEx : string.Empty) + (string.IsNullOrEmpty(skill.SkillName) ? skill.SkillId.ToString() : skill.SkillName),
                 priority = UnitCtrl.eCritPointPriority.ExecAction
             };
+#endif
             //change end
             if (action.ActionType == eActionType.REFLEXIVE)
                 return;
-            if (!action.HitOnceDic.ContainsKey(target))
+            if (!action.HitOnceDic.ContainsKey(currentTarget))
             {
-                ExecChildrenAction(action, skill, target, num, starttime, dictionary, _execChildNoFrame, _protectedTarget);
+                ExecChildrenAction(action, skill, currentTarget, num, starttime, dictionary, _execChildNoFrame, finalProtectedTarget);
             }
             else
             {
                 if (num != action.ExecTime.Length - 1)
                     return;
 
+#if !REDUCE_ANALYSE
                 if (action.ActionChildrenIndexes.Count > 0 &&
-                    action.HitOnceProbDic.TryGetValue(target, out var val) && val != null)
+                    action.HitOnceProbDic.TryGetValue(currentTarget, out var val) && val != null)
                 {
                     var children = string.Join(",",
                         action.ActionChildrenIndexes.Select(id => skill.ActionParameters[id]));
-                    val.description += $"(可能影响到技能{children}的执行，原定{(action.HitOnceDic[target] ? "执行" : "未执行")})";
+                    val.description += $"(可能影响到技能{children}的执行，原定{(action.HitOnceDic[currentTarget] ? "执行" : "未执行")})";
                 }
-                
-                if (action.HitOnceDic[target])
+#endif
+                if (action.HitOnceDic[currentTarget])
                 {
-                    ExecChildrenAction(action, skill, target, num, starttime, dictionary, _execChildNoFrame);
+                    ExecChildrenAction(action, skill, currentTarget, num, starttime, dictionary, _execChildNoFrame, finalProtectedTarget);
                 }
                 else
                 {
@@ -1517,8 +1939,8 @@ namespace Elements
                     }
                     else
                     {
-                        protectedTarget = null;
                         target = protectedTarget;
+                        protectedTarget = null;
                     }
                 }
 
@@ -1555,7 +1977,7 @@ namespace Elements
                                 continue;
                             }
                             actionParameter.AppendTargetNum(target.Owner, 0);
-                            ExecAction(actionParameter, skill, target, 0, starttime, true);
+                            ExecAction(actionParameter, skill, target, 0, starttime, true, protectedTarget);
                             // AppendCoroutine(ExecActionWithDelayAndTarget(actionParameter, skill, item, starttime), ePauseType.SYSTEM, (skill.BlackOutTime > 0f) ? Owner : null);
                         }
                     }
@@ -1638,7 +2060,7 @@ namespace Elements
                         do
                         {
                             yield return null;
-                            time += battleManager.DeltaTime_60fps;
+                            time += BattleManager.DeltaTime_60fps;
                             if (_skill.Cancel || !Owner.gameObject.activeSelf || _modeChangeEndEffect && Owner.IsUnableActionState())
                                 yield break;
                         }
@@ -1705,7 +2127,7 @@ namespace Elements
                                     List<UnitCtrl> unitCtrlList1 = Owner.IsOther ? battleManager.UnitList : battleManager.EnemyList;
                                     for (int index2 = 0; index2 < unitCtrlList1.Count; ++index2)
                                     {
-                                        if ((long)unitCtrlList1[index2].Hp != 0L)
+                                        if ((long)unitCtrlList1[index2].Hp > 0L && !unitCtrlList1[index2].JudgeIsEtherialization(Owner))
                                             createNormalEffectPrefab(_skilleffect, _skill, unitCtrlList1[index2].GetFirstParts(true), _firearmEndTarget, true, startTime, _skipCutIn, execTimeIndex);
                                     }
                                     continue;
@@ -1713,7 +2135,7 @@ namespace Elements
                                     List<UnitCtrl> unitCtrlList2 = Owner.IsOther ? battleManager.EnemyList : battleManager.UnitList;
                                     for (int index2 = 0; index2 < unitCtrlList2.Count; ++index2)
                                     {
-                                        if (unitCtrlList2[index2] != Owner && !unitCtrlList2[index2].IsDead)
+                                        if (unitCtrlList2[index2] != Owner && !unitCtrlList2[index2].IsDead && !unitCtrlList2[index2].JudgeIsEtherialization(Owner))
                                             createNormalEffectPrefab(_skilleffect, _skill, unitCtrlList2[index2].GetFirstParts(true), _firearmEndTarget, true, startTime, _skipCutIn, execTimeIndex);
                                     }
                                     continue;
@@ -1738,7 +2160,7 @@ namespace Elements
           {
             while (true)
             {
-              time += battleManager.DeltaTime_60fps;
+              time += BattleManager.DeltaTime_60fps;
               if (!_skill.Cancel)
               {
                 if (_delay > (double) time)
@@ -1838,10 +2260,10 @@ namespace Elements
                 num4 = -BattleDefine.BATTLE_FIELD_SIZE;
               if (num5 > (double) BattleDefine.BATTLE_FIELD_SIZE)
                 num5 = BattleDefine.BATTLE_FIELD_SIZE;
-              vector3_2.x = (float) ((num4 + (num5 - (double) num4) * BattleManager.Random(0.0f, 1f,
-                  new RandomData(Owner,_target.Owner,_skill.SkillId,8,0))) / 540.0);
-              vector3_2.y += (float) (_skillEffect.CenterY + _skillEffect.DeltaY * (double) BattleManager.Random(-1f, 1f,
-                  new RandomData(Owner, _target.Owner, _skill.SkillId, 8, 0)) + 9.25925922393799);
+              var xRandomData = new RandomData(Owner,_target.Owner,_skill.SkillId,8,0);
+              vector3_2.x = (float) ((num4 + (num5 - (double) num4) * BattleManager.Random(0.0f, 1f, ref xRandomData)) / 540.0);
+              var yRandomData = new RandomData(Owner, _target.Owner, _skill.SkillId, 8, 0);
+              vector3_2.y += (float) (_skillEffect.CenterY + _skillEffect.DeltaY * (double) BattleManager.Random(-1f, 1f, ref yRandomData) + 9.25925922393799);
               prefab2.transform.position = vector3_2;
               break;
             case eEffectBehavior.SERIES:
@@ -1945,10 +2367,48 @@ namespace Elements
                 case PriorityPattern.ENERGY_ASC_BACK_WITHOUT_OWNER:
                 case PriorityPattern.ATK_DEC_FORWARD_WITHOUT_OWNER:
                 case PriorityPattern.HP_ASC_WITHOUT_OWNER:
+                case PriorityPattern.MAGIC_STR_DEC_WITHOUT_OWNER_FORWARD:
                     unitCtrlList3 = unitCtrlList3.FindAll(e => e != Owner);
+                    break;
+                case PriorityPattern.ATK_DEC_FORWARD_WITHOUT_OWNER_AND_MAGIC_CHARA:
+                    unitCtrlList3 = unitCtrlList3.FindAll(e => e != Owner && e.AtkType == 1);
+                    break;
+                case PriorityPattern.FLIGHT_ONLY:
+                    unitCtrlList3 = unitCtrlList3.FindAll(e => e.IsAbnormalState(UnitCtrl.eAbnormalState.FLIGHT));
+                    break;
+                default:
+                    var target_type = (PriorityPattern)((int)actionParameter.TargetSort / 1000 * 1000);
+                    switch (target_type)
+                    {
+                        case PriorityPattern.NEAR_WITHOUT_TARGET_ABNORMAL_STATE:
+                        case PriorityPattern.FAR_WITHOUT_TARGET_ABNORMAL_STATE:
+                            unitCtrlList3 = unitCtrlList3.FindAll(
+                                e => e.IsAbnormalState((UnitCtrl.eAbnormalState)((int)actionParameter.TargetSort % 1000)));
+                            break;
+                        case PriorityPattern.NEAR_SEAL_ENCHANTED:
+                            eStateIconType seal_icon = (eStateIconType)((int)actionParameter.TargetSort % 1000);
+                            unitCtrlList3 = unitCtrlList3.FindAll(
+                                e => e.SealDictionary != null &&
+                                e.SealDictionary.ContainsKey(seal_icon) && 
+                                e.SealDictionary[seal_icon].GetCurrentCount() > 0);
+                            break;
+                        case PriorityPattern.NEAR_TALENT:
+                            unitCtrlList3 = unitCtrlList3.FindAll(e => e.TalentIds != null && 
+                            e.TalentIds.Contains((int)actionParameter.TargetSort % 1000));
+                            break;
+                        case PriorityPattern.NEAR_TALENT_WITHOUT_OWNER:
+                            unitCtrlList3 = unitCtrlList3.FindAll(e => e.TalentIds != null && 
+                            e.TalentIds.Contains((int)actionParameter.TargetSort % 1000) && 
+                            e != Owner);
+                            break;
+                        default:
+                            // Debug.LogWarning((object)("Unknown TargetSort: " + actionParameter.TargetSort.ToString()));
+                            break;
+                    }
                     break;
             }
             float num = actionParameter.TargetWidth;
+            BasePartsData basePartsData1 = null;
             if (actionParameter.TargetSort == PriorityPattern.BACK || actionParameter.TargetSort == PriorityPattern.FORWARD)
             {
                 int index1 = 0;
@@ -1978,7 +2438,6 @@ namespace Elements
                     num = skill.SkillId == 1 ? Owner.SearchAreaSize : skill.skillAreaWidth;
                 float _start = attackSide < 1 ? -num : 0.0f;
                 float _end = attackSide > -1 ? num : 0.0f;
-                BasePartsData basePartsData1 = null;
                 int index1 = 0;
                 for (int count = unitCtrlList3.Count; index1 < count; ++index1)
                 {
@@ -1989,7 +2448,7 @@ namespace Elements
                         {
                             if (judgeIsTarget(_unitCtrl, actionParameter))
                                 actionParameter.TargetList.Add(_unitCtrl.GetFirstParts());
-                            else if ((long)_unitCtrl.Hp == 0L)
+                            else if ((long)_unitCtrl.Hp <= 0L)
                                 basePartsData1 = _unitCtrl.GetFirstParts();
                         }
                     }
@@ -2024,11 +2483,11 @@ namespace Elements
                             actionParameter.TargetList.Add(basePartsData2);
                     }
                 }
-                if (!(actionParameter.TargetSort != PriorityPattern.NEAR || actionParameter.TargetList.Count != 0 || (basePartsData1 == null || Owner.IsConfusionOrConvert()))){
-                    actionParameter.TargetList.Add(basePartsData1);
-                }
             }
             filterTargetByFlight(actionParameter);
+            if (!(actionParameter.TargetSort != PriorityPattern.NEAR || actionParameter.TargetList.Count != 0 || (basePartsData1 == null || Owner.IsConfusionOrConvert()))){
+                actionParameter.TargetList.Add(basePartsData1);
+            }
         }
         private bool isInActionTargetArea(Skill _skill, ActionParameter _action, Vector3 _basePosition, bool _considerBodyWidth, BasePartsData _checkUnitCtrl)
         {
@@ -2062,6 +2521,15 @@ namespace Elements
              float _b2 = _end + bodyWidth * 0.5f;
              return _a >= (double)_b1 && _a <= (double)_b2 || (BattleUtil.Approximately(_a, _b1) || BattleUtil.Approximately(_a, _b2)) || _actionParameter.Direction == DirectionType.ALL;
          */
+            if (_actionParameter.Direction == DirectionType.FRONT_WITHOUT_SUMMON
+            || _actionParameter.Direction == DirectionType.FRONT_AND_BACK_WITHOUT_SUMMON
+            || _actionParameter.Direction == DirectionType.ALL_WITHOUT_SUMMON)
+            {
+                if (_unitCtrl.Owner.IsPhantom || _unitCtrl.Owner.IsSummon)
+                {
+                    return false;
+                }
+            }
             if (!_unitCtrl.GetTargetable())
             {
                 return false;
@@ -2076,7 +2544,7 @@ namespace Elements
             float num4 = _end + num2 * 0.5f;
             if ((!(num >= num3) || !(num <= num4)) && !BattleUtil.Approximately(num, num3) && !BattleUtil.Approximately(num, num4))
             {
-                return _actionParameter.Direction == DirectionType.ALL;
+                return _actionParameter.Direction == DirectionType.ALL || _actionParameter.Direction == DirectionType.ALL_INCLUDE_FLIGHT || _actionParameter.Direction == DirectionType.ALL_WITHOUT_SUMMON;
             }
             return true;
         }
@@ -2089,7 +2557,7 @@ namespace Elements
         }*/
         private bool judgeIsTarget(UnitCtrl _unitCtrl, ActionParameter _actionParameter)
         {
-            if (!_unitCtrl.IsStealth && (!_unitCtrl.IsPhantom || _actionParameter.TargetSort == PriorityPattern.OWN_SUMMON_RANDOM) && ((!_unitCtrl.IsDead && (long)_unitCtrl.Hp > 0) || _unitCtrl.HasUnDeadTime) && (_actionParameter.TargetAssignment != eTargetAssignment.OTHER_SIDE || Owner != _unitCtrl))
+            if (!_unitCtrl.JudgeIsEtherializationConsiderDebuffImmune(this.Owner, _actionParameter) && !_unitCtrl.IsStealth && (!_unitCtrl.IsPhantom || _actionParameter.TargetSort == PriorityPattern.OWN_SUMMON_RANDOM) && ((!_unitCtrl.IsDead && (long)_unitCtrl.Hp > 0) || _unitCtrl.HasUnDeadTime) && (_actionParameter.TargetAssignment != eTargetAssignment.OTHER_SIDE || Owner != _unitCtrl))
             {
                 if (_actionParameter.TargetAssignment == eTargetAssignment.OTHER_SIDE && _actionParameter.TargetNum == 1)
                 {
@@ -2105,7 +2573,7 @@ namespace Elements
         private void sortTargetListByTargetPattern(
           ActionParameter _actionParameter,
           Transform _baseTransform,
-          float _value,
+          double _value,
           bool _quiet,
           Skill skill)
         {
@@ -2116,7 +2584,7 @@ namespace Elements
                 case PriorityPattern.HP_DEC:
                 case PriorityPattern.HP_ASC_NEAR:
                 case PriorityPattern.HP_DEC_NEAR:
-                    selector = parts => $"{parts.Owner.UnitName}({(float)parts.Owner.Hp / parts.Owner.MaxHp:P2})";
+                    selector = parts => $"{parts.Owner.UnitName}({(double)parts.Owner.Hp / parts.Owner.MaxHp:P2})";
                     break;
                 case PriorityPattern.ENERGY_ASC:
                 case PriorityPattern.ENERGY_DEC:
@@ -2124,7 +2592,7 @@ namespace Elements
                 case PriorityPattern.ENERGY_ASC_NEAR:
                 case PriorityPattern.ENERGY_DEC_NEAR:
                 case PriorityPattern.ENERGY_DEC_NEAR_MAX_FORWARD:
-                    selector = parts => $"{parts.Owner.UnitName}({(float)parts.Owner.Energy / UnitDefine.MAX_ENERGY:P2})";
+                    selector = parts => $"{parts.Owner.UnitName}({(double)parts.Owner.Energy / UnitDefine.MAX_ENERGY:P2})";
                     break;
                 case PriorityPattern.ATK_ASC:
                 case PriorityPattern.ATK_DEC:
@@ -2149,6 +2617,13 @@ namespace Elements
 
             void QuickSort(List<BasePartsData> _array, Func<BasePartsData, BasePartsData, int> _compare)
             {
+#if REDUCE_ANALYSE
+                if (_array.Count == 0)
+                    return;
+                UnitCtrl.FunctionalComparer<BasePartsData> instance = UnitCtrl.FunctionalComparer<BasePartsData>.Instance;
+                instance.SetComparer(_compare);
+                UnitCtrl.quickSortImpl(_array, 0, _array.Count - 1, instance);
+#else
                 _actionParameter.sortinfo = "";
                 var str = $"对{skill.SkillName}({_actionParameter.ActionId % 100 + 1}/{skill.ActionParameters.Count})进行排序：\n" +
                     $"{string.Join("\n", _array.Select(p => p == null ? "null" : selector(p)).ToArray())}";
@@ -2167,24 +2642,29 @@ namespace Elements
                     Owner.UIManager.LogMessage(str, eLogMessageType.EXEC_ACTION, Owner);
                     Owner.UIManager.LogMessage(str2, eLogMessageType.EXEC_ACTION, Owner);
                 }
+#endif
             }
 
             List<BasePartsData> targetList = _actionParameter.TargetList;
+#if !NO_PROB_EVENT
             var lst = targetList.Select(part => new BasePartsDataEx
             {
                 Energy = part.Owner.Energy,
                 Hp = part.Owner.Hp,
                 MaxHp = part.Owner.MaxHp,
-                GetMagicStrZeroEx = part.GetMagicStrZeroEx(),
-                GetAtkZeroEx = part.GetAtkZeroEx(),
+                GetMagicStrZeroEx = (DoubleWithEx)part.GetMagicStrZeroEx(),
+                GetAtkZeroEx = (DoubleWithEx)part.GetAtkZeroEx(),
                 UnitName = part.Owner.UnitNameEx,
                 hash = part.GetHashCode()
             }).ToList();
+#endif
 
             void AddProbEvent(Func<BasePartsDataEx, BasePartsDataEx, int, int> _compare,
-                Func<BasePartsDataEx, FloatWithEx> getter)
+                Func<BasePartsDataEx, DoubleWithEx> getter)
             {
+#if !NO_PROB_EVENT
                 if (_actionParameter.TargetNum != 1) return;
+                if (_actionParameter.TargetList.Count == 0) return;
                 var nth = _actionParameter.TargetNth;
                 var tgt = targetList[Math.Min(lst.Count - 1, nth)];
                 var tgth = tgt.GetHashCode();
@@ -2210,6 +2690,7 @@ namespace Elements
                 };
                 _actionParameter.relatedEvent = evt;
                 GuildCalculator.Instance.dmglist.Add(evt);
+#endif
             }
 
             switch (_actionParameter.TargetSort)
@@ -2221,8 +2702,8 @@ namespace Elements
                     int count = targetList.Count;
                     while (count > 1)
                     {
-                        int index = BattleManager.Random(0, count,
-                                                    new RandomData(null,null,_actionParameter.ActionId,10,count));
+                        var randomData = new RandomData(null,null,_actionParameter.ActionId,10,count);
+                        int index = BattleManager.Random(0, count, ref randomData);
                         --count;
                         BasePartsData basePartsData = targetList[index];
                         targetList[index] = targetList[count];
@@ -2240,11 +2721,11 @@ namespace Elements
                     break;
                 case PriorityPattern.HP_ASC:
                     QuickSort(targetList, UnitCtrl.CompareLifeAsc);
-                    AddProbEvent(UnitCtrl.CompareLifeAsc, u => u.Hp / u.MaxHp);
+                    AddProbEvent(UnitCtrl.CompareLifeAsc, u => (DoubleWithEx)u.Hp / u.MaxHp);
                     break;
                 case PriorityPattern.HP_DEC:
                     QuickSort(targetList, UnitCtrl.CompareLifeDec);
-                    AddProbEvent(UnitCtrl.CompareLifeDec, u => u.Hp / u.MaxHp);
+                    AddProbEvent(UnitCtrl.CompareLifeDec, u => (DoubleWithEx)u.Hp / u.MaxHp);
                     break;
                 case PriorityPattern.OWNER:
                     targetList.Clear();
@@ -2374,6 +2855,7 @@ namespace Elements
                     this.sortTargetPosition(targetList, false, new Comparison<BasePartsData>(this.Owner.CompareEnergyAscSameLeft), new Comparison<BasePartsData>(this.Owner.CompareEnergyAscSameRight));
                     break;
                 case PriorityPattern.ATK_DEC_FORWARD_WITHOUT_OWNER:
+                case PriorityPattern.ATK_DEC_FORWARD_WITHOUT_OWNER_AND_MAGIC_CHARA:
                     this.sortTargetPosition(targetList, _actionParameter.TargetAssignment == eTargetAssignment.OTHER_SIDE, new Comparison<BasePartsData>(this.Owner.CompareAtkDecSameLeft), new Comparison<BasePartsData>(this.Owner.CompareAtkDecSameRight));
                     break;
                 case PriorityPattern.HP_ASC_WITHOUT_OWNER:
@@ -2394,8 +2876,38 @@ namespace Elements
                         new Comparison<BasePartsData>(this.Owner.CompareMagicDefAscSameLeft),
                         new Comparison<BasePartsData>(this.Owner.CompareMagicDefAscSameRight));
                     break;
+                case PriorityPattern.FLIGHT_ONLY:
+                    this.sortTargetPosition(targetList,
+                        _actionParameter.TargetAssignment == eTargetAssignment.OTHER_SIDE,
+                        new Comparison<BasePartsData>(this.Owner.CompareLeft),
+                        new Comparison<BasePartsData>(this.Owner.CompareRight));
+                    break;
+                case PriorityPattern.MAGIC_STR_DEC_WITHOUT_OWNER_FORWARD:
+                    this.sortTargetPosition(targetList,
+                        _actionParameter.TargetAssignment == eTargetAssignment.OTHER_SIDE,
+                        new Comparison<BasePartsData>(this.Owner.CompareMagicStrDecSameLeft),
+                        new Comparison<BasePartsData>(this.Owner.CompareMagicStrDecSameRight));
+                    break;
                 default:
-                    targetList.Sort(Owner.CompareDistanceAsc);
+                    var target_sort = (PriorityPattern)((int)_actionParameter.TargetSort / 1000 * 1000);
+                    switch (target_sort)
+                    {
+                        case PriorityPattern.NEAR_WITHOUT_TARGET_ABNORMAL_STATE:
+                        case PriorityPattern.NEAR_SEAL_ENCHANTED:
+                        case PriorityPattern.NEAR_TALENT:
+                        case PriorityPattern.NEAR_TALENT_WITHOUT_OWNER:
+                            Owner.BaseX = _baseTransform.position.x;
+                            targetList.Sort(Owner.CompareDistanceAsc);
+                            break;
+                        case PriorityPattern.FAR_WITHOUT_TARGET_ABNORMAL_STATE:
+                            Owner.BaseX = _baseTransform.position.x;
+                            targetList.Sort(Owner.CompareDistanceDec);
+                            break;
+                        default:
+                            targetList.Sort(Owner.CompareDistanceAsc);
+                            // Debug.LogWarning((object)("Unknown TargetSort: " + _actionParameter.TargetSort.ToString()));
+                            break;
+                    }
                     break;
             }
             switch (_actionParameter.TargetSort)

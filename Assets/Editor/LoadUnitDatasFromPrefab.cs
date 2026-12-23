@@ -48,29 +48,29 @@ public class LoadUnitDatasFromPrefab:MonoBehaviour
     }
 
     [MenuItem("PCRTools/下载全部数据")]
-    public static void DownloadAllFiles()
+    public static async void DownloadAllFiles()
     {
         var regexes = new (string, bool)[]
         {
-            (@"a/all_abnormalstateicon\.unity3d", true),
-            (@"a/all_abnormalstateicon.\.unity3d", true),
-            (@"a/all_battleunit_1\d\d\d\d\d(_\d*)?\.unity3d", true),
-            (@"a/all_battleunit_[2-9]\d\d\d\d\d(_\d*)?\.unity3d", false),
-            (@"a/all_battleunitprefab_1\d\d\d\d\d(_\d*)?\.unity3d", true),
-            (@"a/all_battleunitprefab_[2-9]\d\d\d\d\d(_\d*)?\.unity3d", false),
-            (@"a/all_fxsk_\d\d\d\d\.unity3d", true),
-            (@"a/icon_icon_equipment_.*\.unity3d", true),
-            (@"a/icon_icon_skill_.*\.unity3d", true),
-            (@"a/icon_unity_plate_.*\.unity3d", true),
-            (@"a/spine_.*\.cysp\.unity3d", true),
-            (@"a/spine_sdmodechange_.*\.unity3d", true),
-            (@"a/spine_sdnormal_.*\.unity3d", true),
-            (@"a/unit_icon_unit_.*\.unity3d", true),
+            // (@"a/all_abnormalstateicon\.unity3d", true),
+            // (@"a/all_abnormalstateicon.\.unity3d", true),
+            // (@"a/all_battleunit_1\d\d\d\d\d(_\d*)?\.unity3d", true),
+            // (@"a/all_battleunit_[2-9]\d\d\d\d\d(_\d*)?\.unity3d", false),
+            // (@"a/all_battleunitprefab_1\d\d\d\d\d(_\d*)?\.unity3d", true),
+            // (@"a/all_battleunitprefab_[2-9]\d\d\d\d\d(_\d*)?\.unity3d", false),
+            // (@"a/all_fxsk_\d\d\d\d\.unity3d", true),
+            // (@"a/icon_icon_equipment_.*\.unity3d", true),
+            // (@"a/icon_icon_skill_.*\.unity3d", true),
+            // (@"a/icon_unity_plate_.*\.unity3d", true),
+            // (@"a/spine_.*\.cysp\.unity3d", true),
+            // (@"a/spine_sdmodechange_.*\.unity3d", true),
+            // (@"a/spine_sdnormal_.*\.unity3d", true),
+            // (@"a/unit_icon_unit_.*\.unity3d", true),
+            (@"a/icon_icon_connect_.*\.unity3d", true),
         };
 
-        ABExTool.StaticInitialize().Wait();
-        var client = new HttpClient();
-        
+        await ABExTool.StaticInitialize();
+
         foreach (var (reg, useNew) in regexes)
         {
             foreach (var (mgr, content) in ABExTool.CacheAllFiles(new Regex(reg), !useNew))
@@ -84,7 +84,44 @@ public class LoadUnitDatasFromPrefab:MonoBehaviour
             }
         }
     }
-    
+
+    [MenuItem("PCRTools/下载全部角色数据")]
+    public static async void DownloadAllUnitFiles()
+    {
+        var regexes = new (string, bool)[]
+        {
+            (@"a/all_battleunit_1\d\d\d\d\d(_\d*)?\.unity3d", true),
+            (@"a/all_battleunitprefab_1\d\d\d\d\d(_\d*)?\.unity3d", true),
+            (@"a/all_fxsk_\d\d\d\d\.unity3d", true),
+            (@"a/icon_icon_skill_.*\.unity3d", true),
+            (@"a/spine_1\d\d\d\d\d(_\d*)?\.cysp\.unity3d", true),
+            (@"a/spine_4\d\d\d\d\d(_\d*)?\.cysp\.unity3d", true),
+            (@"a/spine_sdmodechange_1\d\d\d31.unity3d", true),
+            (@"a/spine_sdmodechange_4\d\d\d\d\d(_\d*)?\.unity3d", true),
+            (@"a/spine_sdnormal_1\d\d\d31.unity3d", true),
+            (@"a/spine_sdnormal_1\d\d\d61.unity3d", true),
+            (@"a/spine_sdnormal_4\d\d\d\d\d(_\d*)?\.unity3d", true),
+            (@"a/unit_icon_unit_1\d\d\d31\.unity3d", true),
+            (@"a/unit_icon_unit_1\d\d\d61\.unity3d", true),
+            (@"a/atlasngui_atlaspromotionframe.unity3d", true),
+        };
+
+        await ABExTool.StaticInitialize();
+
+        foreach (var (reg, useNew) in regexes)
+        {
+            foreach (var (mgr, content) in ABExTool.CacheAllFiles(new Regex(reg), !useNew))
+            {
+                var filePath = ABExTool.persistentDataPath + "/.ABExt2/" + content.url.Split('/').Last();
+                if (File.Exists(filePath)) continue;
+                Debug.Log($"resolving: {content.url}");
+                var resp = mgr.ResolveFile(content.url);
+                File.WriteAllBytes(filePath,
+                    resp);
+            }
+        }
+    }
+
     [MenuItem("PCRTools/生成技能时间数据到txt")]
     public static void CreateUnitTimeDic()
     {

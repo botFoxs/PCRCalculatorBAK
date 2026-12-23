@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace ActionParameterSerializer.Actions
 {
     public class LoopTriggerAction : ActionParameter
@@ -11,7 +13,8 @@ namespace ActionParameterSerializer.Actions
             hp = 3,
             dead = 4,
             criticalDamaged = 5,
-            getCriticalDamagedWithSummon = 6
+            getCriticalDamagedWithSummon = 6,
+            CROWD_CONTROL = 14
         }
 
         public TriggerType triggerType;
@@ -20,18 +23,34 @@ namespace ActionParameterSerializer.Actions
             override void childInit()
         {
             base.childInit();
-            actionValues.Add(new ActionValue(actionValue1, actionValue2, null));
             triggerType = (TriggerType)(actionDetail1);
         }
 
         public
             override string localizedDetail(int level, Property property)
         {
+            var actionRefs = new List<string>();
+            if (actionDetail2 != 0)
+            {
+                actionRefs.Add(Utils.JavaFormat(Utils.GetString("Action_d"), describeActionSlot(actionDetail2)));
+            }
+            if (actionDetail3 != 0)
+            {
+                actionRefs.Add(Utils.JavaFormat(Utils.GetString("Action_d"), describeActionSlot(actionDetail3)));
+            }
+            if (actionRefs.Count == 0)
+                return base.localizedDetail(level, property);
+
+            var actionList = string.Join("、", actionRefs);
+
             switch (triggerType)
             {
                 case TriggerType.damaged:
-                    return Utils.JavaFormat(Utils.GetString("Condition_s1_chance_use_d2_when_takes_damage_within_s3_sec"),
-                        buildExpression(level, property), actionDetail2 % 10, actionValue4.valueString());
+                    return Utils.JavaFormat(Utils.GetString("Loop_trigger_on_attack_damage"),
+                        actionList, actionValue4.valueString());
+                case TriggerType.CROWD_CONTROL:
+                    return Utils.JavaFormat(Utils.GetString("Loop_trigger_on_crowd_control"),
+                        actionList, actionValue4.valueString());
                 default:
                     return base.localizedDetail(level, property);
             }

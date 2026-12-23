@@ -29,7 +29,7 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary,
+          ValueDictionary _valueDictionary,
           System.Action<string> action)
         {
             if ((long)_target.Owner.Hp <= 0L)
@@ -39,7 +39,7 @@ namespace Elements
             KnightGuardData _knightGuardData = new KnightGuardData
             {
                 Value = (int)((double)_valueDictionary[eValueNumber.VALUE_2] + (double)_valueDictionary[eValueNumber.VALUE_4] * num),
-                LifeTime = _valueDictionary[eValueNumber.VALUE_6],
+                LifeTime = (float)_valueDictionary[eValueNumber.VALUE_6],
                 KnightGuardType = (eKnightGuardType)ActionDetail1,
                 StateIconType = ActionDetail2 == 0 ? eStateIconType.INVALID_VALUE : (eStateIconType)ActionDetail2,
                 InhibitHealType = eValueType == eValueType.PHYSICS ? UnitCtrl.eInhibitHealType.PHYSICS : UnitCtrl.eInhibitHealType.MAGIC,
@@ -67,9 +67,9 @@ namespace Elements
         public override void SetLevel(float _level)
         {
             base.SetLevel(_level);
-            Value[eValueNumber.VALUE_2] = (float)(MasterData.action_value_2 + MasterData.action_value_3 * _level);
-            Value[eValueNumber.VALUE_4] = (float)(MasterData.action_value_4 + MasterData.action_value_5 * _level);
-            Value[eValueNumber.VALUE_6] = (float)(MasterData.action_value_6 + MasterData.action_value_7 * _level);
+            Value[eValueNumber.VALUE_2] = MasterData.action_value_2 + MasterData.action_value_3 * _level;
+            Value[eValueNumber.VALUE_4] = MasterData.action_value_4 + MasterData.action_value_5 * _level;
+            Value[eValueNumber.VALUE_6] = MasterData.action_value_6 + MasterData.action_value_7 * _level;
         }
 
         public enum eKnightGuardType

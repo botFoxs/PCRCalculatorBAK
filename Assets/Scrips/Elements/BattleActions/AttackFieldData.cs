@@ -15,13 +15,17 @@ namespace Elements
 
         public int EffectId { get; set; }
 
-        public FloatWithEx Value { get; set; }
+        public DoubleWithEx Value { get; set; }
 
         public int ActionId { get; set; }
 
-        public float EnergyChargeMultiple { get; set; } = 1f;
+        public double EnergyChargeMultiple { get; set; } = 1f;
 
-        public int AbsorberValue { get; set; }
+        public long AbsorberValue { get; set; }
+
+        public bool IsWeakTypeDamage { get; set; }
+
+        public bool IsEnvironmentAbnormalState { get; set; }
 
         public override void StartField()
         {
@@ -45,31 +49,45 @@ namespace Elements
             {
                 if (TargetList[index].Owner.CurrentState != UnitCtrl.ActionState.DIE)
                 {
-                    float receiveDamagePrecent = 0f;
-                    float damageUpPrecent = 0f;
-                    switch (DamageType)
+                    double receiveDamagePrecent = 1;
+                    double damageUpPrecent = 1;
+                    var realDamageType = DamageType;
+                    if (IsWeakTypeDamage)
+                    {
+                        var def = TargetList[index].GetDefZero();
+                        var mdef = TargetList[index].GetMagicDefZero();
+                        if (def < mdef || def == mdef && DamageType == DamageData.eDamageType.ATK)
+                            realDamageType = DamageData.eDamageType.ATK;
+                        else
+                            realDamageType = DamageData.eDamageType.MGC;
+                    }
+
+                    switch (realDamageType)
                     {
                         case DamageData.eDamageType.ATK:
-                            receiveDamagePrecent = (float)TargetList[index].Owner.PhysicalReceiveDamagePercentOrMin / 100f;
-                            damageUpPrecent = (float)TargetList[index].Owner.PhysicalDamageUpPercentOrMin / 100f; 
+                            receiveDamagePrecent = TargetList[index].Owner.PhysicalReceiveDamagePercentOrMin / 100;
+                            damageUpPrecent = Source.PhysicalDamageUpPercentOrMin / 100; 
                             break;
                         case DamageData.eDamageType.MGC:
-                            receiveDamagePrecent = (float)TargetList[index].Owner.MagicReceiveDamagePercentOrMin / 100f;
-                            damageUpPrecent = (float)TargetList[index].Owner.MagicDamageUpPercentOrMin / 100f;
+                            receiveDamagePrecent = TargetList[index].Owner.MagicReceiveDamagePercentOrMin / 100;
+                            damageUpPrecent = Source.MagicDamageUpPercentOrMin / 100;
                             break;
                     }
 
-                    DamageData damageData = new DamageData();
+                    DamageData damageData = DamageData.Rent();
+                    try
+                    {
                     damageData.Target = TargetList[index];
-                    damageData.Damage = BattleUtil.FloatToInt(Value * receiveDamagePrecent * damageUpPrecent);
-                    damageData.DamageType = DamageType;
-                    damageData.Source = PPOJKIDHGNJ;
+                    damageData.Damage = BattleUtil.DoubleToLong(Value * receiveDamagePrecent * damageUpPrecent);
+                    damageData.DamageType = realDamageType;
+                    damageData.Source = Source;
                     damageData.ActionType = eActionType.ATTACK_FIELD;
+                    damageData.TargetIncludeMyTeam = TargetList[index].Owner.IsOther == Source.IsOther || IsEnvironmentAbnormalState;
                     damageData.ExecAbsorber = _damage =>
                     {
                         if (_damage > AbsorberValue)
                         {
-                            int num = _damage - AbsorberValue;
+                            long num = _damage - AbsorberValue;
                             BattleManager.SubstructEnemyPoint(AbsorberValue);
                             AbsorberValue = 0;
                             return num;
@@ -80,18 +98,22 @@ namespace Elements
                     };
                     UnitCtrl owner = TargetList[index].Owner;
                     DamageData _damageData = damageData;
-                    Skill pmhdbojmead = PMHDBOJMEAD;
+                    Skill pmhdbojmead = Skill;
                     int actionId = ActionId;
                     Skill _skill = pmhdbojmead;
                     double energyChargeMultiple = EnergyChargeMultiple;
                     //add
                     Action<string> action0 = a =>
                     {
+#if !REDUCE_ANALYSE
                         string msg = "(" + BattleHeaderController.CurrentFrameCount + ")目标：" + owner.UnitName + a + "\n";
                         onExec?.Invoke(msg);
+#endif
                     };
                     //end add
                     owner.SetDamage(_damageData, false, actionId, _skill: _skill, _noMotion: true, _energyChargeMultiple: ((float)energyChargeMultiple), callBack: action0);
+                    }
+                    finally { damageData.Return(); }
                 }
             }
         }

@@ -53,7 +53,7 @@ namespace Elements
                    _obj.SetAnimeEventDelegateForBattle((Action)(() => _obj.IsStopState = true), 1);
                    _source.UnitSpineCtrlModeChange = _obj;
                }));*/
-                MyGameCtrl.CreateModeChangeSpine(_source.IsShadow ? eSpineType.SD_SHADOW_MODE_CHANGE : eSpineType.SD_MODE_CHANGE, _source.SoundUnitId, 5 /* force use 3x skin */, _source.transform.TargetTransform, _obj =>
+                MyGameCtrl.CreateModeChangeSpine(_source.IsShadow ? eSpineType.SD_SHADOW_MODE_CHANGE : eSpineType.SD_MODE_CHANGE, _source.unitData.PrefabId, 5 /* force use 3x skin */, _source.transform.TargetTransform, _obj =>
                 {
                     _obj.gameObject.SetActive(false);
                     _obj.transform.localScale = new Vector3(_source.Scale, _source.Scale, 1f);
@@ -100,7 +100,7 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary,
+          ValueDictionary _valueDictionary,
           System.Action<string> action)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
@@ -244,7 +244,7 @@ namespace Elements
                 var partKey = _source.GetFirstParts(true, 0f);
                 if (IdOffsetDictionary.TryGetValue(partKey, out long offset))
                 {
-                    _source.ActionsTargetOnMe.Remove(offset + 100 * ActionId);
+                    _source.ActionsTargetOnMe.Remove(offset + 100L * ActionId);
                 }
             }
 
@@ -254,7 +254,7 @@ namespace Elements
                 var partKey = _source.GetFirstParts(true, 0f);
                 if (IdOffsetDictionary.TryGetValue(partKey, out long offset))
                 {
-                    long param = offset + 100 * ActionId;
+                    long param = offset + 100L * ActionId;
                     bm.CallbackActionEnd(param);
                 }
             }
@@ -389,13 +389,13 @@ namespace Elements
             _sourceActionController.DisableUBByModeChange = false;
             _sourceActionController.ModeChanging = false;
         }*/
-        private IEnumerator updateModeChange(float _value, eModeChangeType _type, ActionParameter _action, Skill _skill, UnitCtrl _source, UnitActionController _sourceActionController, eAdditionalAbnormalType _additionalAbnormalType)
+        private IEnumerator updateModeChange(double _value, eModeChangeType _type, ActionParameter _action, Skill _skill, UnitCtrl _source, UnitActionController _sourceActionController, eAdditionalAbnormalType _additionalAbnormalType)
         {
             float timer = 0f;
             bool endFlag = false;
             while (true)
             {
-                if ((long)_source.Hp == 0L || _source.IsUnableActionState())
+                if ((long)_source.Hp <= 0L || _source.IsUnableActionState())
                 {
                     _source.ActionsTargetOnMe.Remove((long)base.ActionId * 100L + base.IdOffsetDictionary[_source.GetFirstParts(_owner: true)]);
                     base.battleManager.CallbackActionEnd((long)base.ActionId * 100L + base.IdOffsetDictionary[_source.GetFirstParts(_owner: true)]);
@@ -410,6 +410,8 @@ namespace Elements
             }
             while (true)
             {
+                if (_sourceActionController.IsCancelModeChangeByTrigger)
+                    yield break;
                 switch (_type)
                 {
                     case eModeChangeType.TIME:
@@ -447,7 +449,7 @@ namespace Elements
                         }
                         break;
                 }
-                if ((long)_source.Hp == 0L)
+                if ((long)_source.Hp <= 0L)
                 {
                     _source.ActionsTargetOnMe.Remove((long)base.ActionId * 100L + base.IdOffsetDictionary[_source.GetFirstParts(_owner: true)]);
                     base.battleManager.CallbackActionEnd((long)base.ActionId * 100L + base.IdOffsetDictionary[_source.GetFirstParts(_owner: true)]);
@@ -459,6 +461,7 @@ namespace Elements
                 }
                 yield return null;
             }
+
             modeChangeEnd(_skill, _action, _source, _sourceActionController, _additionalAbnormalType);
         }
 
@@ -470,6 +473,9 @@ namespace Elements
           UnitActionController _sourceUnitActionController,
           eAdditionalAbnormalType additionalAbnormalType)
         {
+            if (_sourceUnitActionController.IsCancelModeChangeByTrigger)
+                return;
+
             // 清除特殊状态（无法操作/魅惑）
             _source.IsReduceEnergyDictionary[UnitCtrl.eReduceEnergyType.MODE_CHANGE] = false;
 
@@ -507,8 +513,7 @@ namespace Elements
                 _source.PlayAnimeNoOverlap(_skill.AnimId, _skill.SkillNum, 1, 1);
                 _source.ModeChangeEnd = true;
                 _sourceUnitActionController.AppendCoroutine(updateModeChangeEnd(_skill, _source, _sourceUnitActionController), ePauseType.SYSTEM);
-                _sourceUnitActionController.DisableUBByModeChange = false;
-                _sourceUnitActionController.ModeChanging = false;
+                endModeChangeFlags(_sourceUnitActionController, _source);
                 _sourceUnitActionController.ExecUnitActionWithDelay(_action, _skill, false, false);
                 int _targetmotion = 1;
                 _source.ModeChangeEndEffectList.Clear();
@@ -593,7 +598,7 @@ namespace Elements
         {
             while (true)
             {
-                if ((long)_source.Hp == 0L)
+                if ((long)_source.Hp <= 0L)
                 {
                     _source.ActionsTargetOnMe.Remove((long)base.ActionId * 100L + base.IdOffsetDictionary[_source.GetFirstParts(_owner: true)]);
                     base.battleManager.CallbackActionEnd((long)base.ActionId * 100L + base.IdOffsetDictionary[_source.GetFirstParts(_owner: true)]);
@@ -692,7 +697,7 @@ namespace Elements
         {
             while (true)
             {
-                if ((long)_source.Hp == 0L)
+                if ((long)_source.Hp <= 0L)
                 {
                     _source.ActionsTargetOnMe.Remove((long)base.ActionId * 100L + base.IdOffsetDictionary[_source.GetFirstParts(_owner: true)]);
                     base.battleManager.CallbackActionEnd((long)base.ActionId * 100L + base.IdOffsetDictionary[_source.GetFirstParts(_owner: true)]);
@@ -722,6 +727,7 @@ namespace Elements
             _unit.ModeChangeUnableStateBarrier = false;
             _unitActionController.DisableUBByModeChange = false;
         }
+
         /*private IEnumerator updateModeChangeEnd2(
           UnitCtrl _source,
           UnitActionController _sourceActionController)
@@ -752,7 +758,7 @@ namespace Elements
         public override void SetLevel(float _level)
         {
             base.SetLevel(_level);
-            Value[eValueNumber.VALUE_1] = (float)(MasterData.action_value_1 + MasterData.action_value_2 * _level);
+            Value[eValueNumber.VALUE_1] = MasterData.action_value_1 + MasterData.action_value_2 * _level;
         }
 
     }

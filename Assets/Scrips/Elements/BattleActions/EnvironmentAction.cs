@@ -35,6 +35,7 @@ namespace Elements
                 if (child == null)
                     continue;
 
+                child.IsEnvironmentAbnormalState = true;
                 this.targetActions.Add(child);
             }
         }
@@ -66,7 +67,7 @@ namespace Elements
         Skill skill,
         float starttime,
         Dictionary<int, bool> enabledChildAction,
-        Dictionary<eValueNumber, FloatWithEx> valueDictionary)
+        ValueDictionary valueDictionary)
         {
             // SkillEffectCtrl wrapper = null;
             // if (this.ActionEffectList != null && this.ActionEffectList.Count > 0)
@@ -86,7 +87,7 @@ namespace Elements
                 SourceActionController = sourceActionController,
                 // 对应 C++ 里 *(float*)(obj+0x44) = valueDictionary[0]
                 LimitTime = (valueDictionary != null && valueDictionary.TryGetValue((eValueNumber)0, out var t))
-                                         ? t
+                                         ? (float)t
                                          : 0f,
             };
             // data.InitializeSkillEffect(wrapper);
@@ -106,18 +107,7 @@ namespace Elements
         {
             base.SetLevel(level);
 
-            var master = this.MasterData;
-            if (master == null) return;
-
-            var valueDict = this.Value;
-            if (valueDict == null) return;
-
-            double baseValue = master.action_value_1;
-            double incrementValue = master.action_value_2;
-
-            float result = (float)(baseValue + incrementValue * level);
-
-            valueDict[(eValueNumber)0] = result;
+            Value[eValueNumber.VALUE_1] = MasterData.action_value_1 + MasterData.action_value_2 * level;
         }
     }
 

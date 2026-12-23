@@ -10,20 +10,24 @@ namespace Elements
 {
   public class AbnormalStateCategoryData
   {
+    public bool DisableBySwitch; // TODO find where set
+    public UnitCtrl.eAbnormalState SwitchingAbnormalState; // TODO find where set
     public UnitCtrl.eAbnormalState CurrentAbnormalState;
     public bool enable;
-    public FloatWithEx MainValue;
+    public DoubleWithEx MainValue;
     public const float SLIP_DAMAGE_INTERVAL_TIME = 1f;
     public float Time;
     public float Duration;
     public List<AbnormalStateEffectGameObject> Effects = new List<AbnormalStateEffectGameObject>();
     public int ActionId;
-    public float EnergyChargeMultiple = 1f;
-        public bool ShowsIcon = true;
+    public double EnergyChargeMultiple = 1f;
+    public bool ShowsIcon = true;
+    public eActionType ActionType { get; set; }
+    public double SubValue { get; set; }
 
-        public float SubValue { get; set; }
+    public int StackNum { get; set; }
 
-    public float EnergyReduceRate { get; set; }
+    public double EnergyReduceRate { get; set; }
 
     public bool IsEnergyReduceMode { get; set; }
 
@@ -31,7 +35,9 @@ namespace Elements
 
     public bool IsReleasedByDamage { get; set; }
 
-    public int AbsorberValue { get; set; }
+    public bool IsEnvironmentAbnormalState { get; set; }
+
+    public long AbsorberValue { get; set; }
 
     public Skill Skill { get; set; }
 

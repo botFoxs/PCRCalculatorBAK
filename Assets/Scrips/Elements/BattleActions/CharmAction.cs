@@ -25,30 +25,35 @@ namespace Elements
           Skill _skill,
           float _starttime,
           Dictionary<int, bool> _enabledChildAction,
-          Dictionary<eValueNumber, FloatWithEx> _valueDictionary, System.Action<string> action)
+          ValueDictionary _valueDictionary, System.Action<string> action)
         {
             base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
-            if (_target.Owner.ModeChangeUnableStateBarrier)
+            if (_target.Owner.ModeChangeUnableStateBarrier
+                || _target.Owner.TriggerStealthUnableStateBarrier)
             {
                 action($"目标处于MODECHANGE状态，技能无效!");
                 return;
             }
-            double pp = (double)_valueDictionary[eValueNumber.VALUE_3] * BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel());
-            if (BattleManager.Random(0.0f, 1f,
-                    new RandomData(_source, _target.Owner, ActionId, 7, (float)pp)) < (double)_valueDictionary[eValueNumber.VALUE_3] * BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel()))
+            // double pp = (double)_valueDictionary[eValueNumber.VALUE_3] * BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target);
+            double pp = BattleUtil.CalcDodgeByLevelDiffUseParam(_skill.Level, _source, _target, IsExEquipSkillAction, (float)_valueDictionary[eValueNumber.VALUE_3]);
+            var randomData = new RandomData(_source, _target.Owner, ActionId, 7, pp);
+            if (BattleManager.Random(0.0f, 1f, ref randomData) < pp)
             {
                 AppendIsAlreadyExeced(_target.Owner, _num);
                 UnitCtrl.eAbnormalState _abnormalState = UnitCtrl.eAbnormalState.CONVERT;
                 switch (base.ActionDetail1)
                 {
-                    case 0:
+                    case (int)eEffectType.CONVERT:
                         _abnormalState = UnitCtrl.eAbnormalState.CONVERT;
                         break;
-                    case 1:
+                    case (int)eEffectType.CONFUSION:
                         _abnormalState = UnitCtrl.eAbnormalState.CONFUSION;
                         break;
-                    case 2:
+                    case (int)eEffectType.CONFUSION2:
                         _abnormalState = UnitCtrl.eAbnormalState.CONFUSION2;
+                        break;
+                    case (int)eEffectType.PUPPET:
+                        _abnormalState = UnitCtrl.eAbnormalState.PUPPET;
                         break;
                 }
                 //_target.Owner.SetAbnormalState(_source, _abnormalState, AbnormalStateFieldAction == null ? (float)_valueDictionary[eValueNumber.VALUE_1] : 90f, this, _skill);
@@ -71,15 +76,21 @@ namespace Elements
         public override void SetLevel(float _level)
         {
             base.SetLevel(_level);
-            Value[eValueNumber.VALUE_1] = (float)(MasterData.action_value_1 + MasterData.action_value_2 * _level);
-            Value[eValueNumber.VALUE_3] = (float)(MasterData.action_value_3 + MasterData.action_value_4 * _level);
+            Value[eValueNumber.VALUE_1] = MasterData.action_value_1 + MasterData.action_value_2 * _level;
+            Value[eValueNumber.VALUE_3] = MasterData.action_value_3 + MasterData.action_value_4 * _level;
+        }
+
+        public override bool IsIgnoreDebuffImmune()
+        {
+            return BattleUtil.Approximately(Value[eValueNumber.VALUE_6], 1.0) ? true : false;
         }
 
         private enum eEffectType
         {
             CONVERT,
             CONFUSION,
-            CONFUSION2
+            CONFUSION2,
+            PUPPET
         }
     }
 }

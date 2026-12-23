@@ -21,7 +21,7 @@ namespace Elements
       base.ExecActionOnStart(_skill, _source, _sourceActionController);
       if (ActionDetail1 != 2)
         return;
-      Value[eValueNumber.VALUE_1] -= (float) _source.SkillUseCount[_skill.SkillId];
+      Value[eValueNumber.VALUE_1] -= _source.SkillUseCount[_skill.SkillId];
       if ((double) Value[eValueNumber.VALUE_1] != 0.0)
         return;
       _source.HasUnDeadTime = false;
@@ -35,17 +35,17 @@ namespace Elements
       Skill _skill,
       float _starttime,
       Dictionary<int, bool> _enabledChildAction,
-      Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+      ValueDictionary _valueDictionary)
     {
       base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
       _target.Owner.EnemyPointDone = false;
       switch ((eRevivalType) ActionDetail1)
       {
         case eRevivalType.NORMAL:
-                    _target.Owner.SetRecovery((int)(_target.Owner.MaxHp * (double)_valueDictionary[eValueNumber.VALUE_2]), UnitCtrl.eInhibitHealType.NO_EFFECT, _source, _isEffect: (EffectType == eEffectType.COMMON), _isRevival: true, _useNumberEffect: (ActionDetail2 == 1));
+                    _target.Owner.SetRecovery((long)(_target.Owner.MaxHp * (double)_valueDictionary[eValueNumber.VALUE_2]), 0, UnitCtrl.eInhibitHealType.NO_EFFECT, _source, _isEffect: (EffectType == eEffectType.COMMON), _isRevival: true, _useNumberEffect: (ActionDetail2 == 1));
                     break;
         case eRevivalType.PHOENIX:
-          _sourceActionController.AppendCoroutine(updateRevival(_skill, (int) _valueDictionary[eValueNumber.VALUE_1], _valueDictionary[eValueNumber.VALUE_2], _target.Owner, _valueDictionary[eValueNumber.VALUE_4], _source, _sourceActionController), ePauseType.SYSTEM, _skill.BlackOutTime > 0.0 ? _source : null);
+          _sourceActionController.AppendCoroutine(updateRevival(_skill, (int) _valueDictionary[eValueNumber.VALUE_1], _valueDictionary[eValueNumber.VALUE_2], _target.Owner, (float)_valueDictionary[eValueNumber.VALUE_4], _source, _sourceActionController), ePauseType.SYSTEM, _skill.BlackOutTime > 0.0 ? _source : null);
           _source.UnDeadTimeHitCount = (int) _valueDictionary[eValueNumber.VALUE_1] + 1;
           --Value[eValueNumber.VALUE_1];
           break;
@@ -55,7 +55,7 @@ namespace Elements
     private IEnumerator updateRevival(
       Skill _skill,
       int _value1,
-      float _value2,
+      double _value2,
       UnitCtrl _target,
       float _time,
       UnitCtrl _source,
@@ -69,7 +69,7 @@ namespace Elements
         if (revivalAction.revivalEnd || revivalAction.battleManager.GameState != eBattleGameState.PLAY)
         {
           if (revivalAction.battleManager.GameState != eBattleGameState.PLAY)
-            _target.SetRecovery((int) (_value2 * (double) (long) _target.MaxHp), UnitCtrl.eInhibitHealType.NO_EFFECT, _source, _isRevival: true);
+            _target.SetRecovery((int) (_value2 * (double) (long) _target.MaxHp), 0, UnitCtrl.eInhibitHealType.NO_EFFECT, _source, _isRevival: true);
           revivalAction.revivalEnd = false;
           _source.PlayAnime(_skill.AnimId, _skill.SkillNum, 2, _isLoop: false);
           _sourceActionController.CreateNormalPrefabWithTargetMotion(_skill, 2, false);
@@ -80,7 +80,7 @@ namespace Elements
         if (_time < 0.0)
         {
           if (revivalAction.battleManager.GameState == eBattleGameState.PLAY)
-            _target.SetRecovery((int) (_target.MaxHp * (double) _value2), UnitCtrl.eInhibitHealType.NO_EFFECT, _source, _isRevival: true);
+            _target.SetRecovery((int) (_target.MaxHp * (double) _value2), 0, UnitCtrl.eInhibitHealType.NO_EFFECT, _source, _isRevival: true);
           revivalAction.revivalEnd = true;
           _source.HasUnDeadTime = (double) revivalAction.Value[eValueNumber.VALUE_1] != 0.0;
           _source.UnDeadTimeHitCount = 0;
@@ -99,8 +99,8 @@ namespace Elements
     public override void SetLevel(float _level)
     {
       base.SetLevel(_level);
-      Value[eValueNumber.VALUE_1] = (float) (MasterData.action_value_1 + MasterData.action_value_2 * _level);
-      Value[eValueNumber.VALUE_3] = (float) (MasterData.action_value_3 + MasterData.action_value_4 * _level);
+      Value[eValueNumber.VALUE_1] = MasterData.action_value_1 + MasterData.action_value_2 * _level;
+      Value[eValueNumber.VALUE_3] = MasterData.action_value_3 + MasterData.action_value_4 * _level;
     }
 
     private enum eRevivalType

@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using Elements;
 using Elements.Battle;
 using PCRCaculator.Guild;
@@ -50,8 +50,20 @@ namespace PCRCaculator
                 MainManager.Instance.WindowMessage("语义UB模式下无法转换成语义UB");
                 return;
             }
-            groupData.SemanUBExecTimeData = BattleManager.Instance.semanubmanager.Auto2Seman();
-            MainManager.Instance.WindowMessage("已覆盖为此次战斗语义UB时间");
+            var snapshot = BattleManager.Instance.semanubmanager.CaptureConversionSnapshot(MyGameCtrl.Instance.tempData.useSequenceUB);
+            groupData.SemanUBExecTimeData = snapshot.SemanticLanes;
+            groupData.useSequenceUB = MyGameCtrl.Instance.tempData.useSequenceUB;
+            if (groupData.useSequenceUB)
+            {
+                groupData.SemanUBSequenceData = snapshot.SemanticSequence.Select(item => item.Lane).ToList();
+                MainManager.Instance.WindowMessage("已覆盖为此次战斗序列语义UB时间");
+            }
+            else
+            {
+                groupData.SemanUBSequenceData = new List<int>();
+                MainManager.Instance.WindowMessage("已覆盖为此次战斗语义UB时间");
+            }
+            GuildManager.SaveSettingData(MyGameCtrl.Instance.tempData.SettingData);
         }
         public void ReplaceUBTime()
         {
@@ -85,6 +97,36 @@ namespace PCRCaculator
         {
             float max_value = UnitUBTimes.SelectMany(ubTime => ubTime.inputField.text.Split('\n').Where(s => !string.IsNullOrWhiteSpace(s)).Select(float.Parse).DefaultIfEmpty(100)).Max();
             UnitUBTimes[i].inputField.text += $"\n{max_value + 0.001:F3}";
+        }
+        public void BatchRemoveUBTime()
+        {
+            MainManager.Instance.WindowInputMessage("清除该帧之后的所有UB\n（包含该帧，默认为空即清空所有UB）", BatchRemove);
+        }
+        public void BatchRemove(string frame)
+        {
+            if (string.IsNullOrWhiteSpace(frame))
+            {
+                foreach (var ubTime in UnitUBTimes)
+                    ubTime.inputField.text = string.Empty;
+                return;
+            }
+
+            if (!float.TryParse(frame, out float targetFrame))
+            {
+                MainManager.Instance.WindowMessage("请输入有效的数字作为帧值");
+                return;
+            }
+
+            foreach (var ubTime in UnitUBTimes)
+            {
+                var values = ubTime.inputField.text
+                    .Split('\n')
+                    .Where(s => !string.IsNullOrWhiteSpace(s) && float.TryParse(s, out _))
+                    .Select(float.Parse)
+                    .Where(v => v < targetFrame);
+
+                ubTime.inputField.text = string.Join("\n", values);
+            }
         }
     }
 }

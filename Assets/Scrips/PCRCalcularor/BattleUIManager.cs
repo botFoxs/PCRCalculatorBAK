@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Elements;
 using Elements.Battle;
 using UnityEngine;
@@ -65,6 +66,10 @@ namespace PCRCaculator.Battle
         public List<Sprite> number_physical_small;
         public List<Sprite> number_heal_large;
         public List<Sprite> number_energy_large;
+        public List<Sprite> talentBonusBackground;
+        public List<Sprite> talentBonusBackground2;
+        public List<Sprite> talentBonusIcon;
+        public List<Image> talentBonus;
         public Sprite sprite_total_physical;
         public Sprite sprite_total_magical;
         public Sprite sprite_critical_physical;
@@ -79,11 +84,10 @@ namespace PCRCaculator.Battle
 
         public RenderTexture screenShootTx;
         public CharacterPageButton screenshootBt;
-
+        public EquipmentPageIcon screenshootEx;
         public float DamageRandomScale;
         public float DamageScale;
 
-        private long fpsCount;
         private float timeCount;
         private MyGameCtrl myGameCtrl=> MyGameCtrl.Instance;
         private float guildTotalDamage;
@@ -102,17 +106,19 @@ namespace PCRCaculator.Battle
         private int[] UBButtonState = new int[5] { 0, 0, 0, 0, 0 };
 
         private List<byte[]> imageSaved = new List<byte[]>();
+        public List<byte[]> imageSaved2 = new List<byte[]>(); //ex装备图标
 
         public Dictionary<Elements.eStateIconType, bool> ShowBuffDic => MainManager.Instance.PlayerSetting.ShowBuffDic;
         public GameObject battleStatus;
         public Toggle translucent;
         public InputField pauseTime;
+        public InputField pauseTime2;
         public Button changeBattlePanel;
         private Dictionary<KeyCode, Action> inputActions;
         private Dictionary<KeyCode, int> keyToValue;
-        public GameObject EnvironmentUI;
-
-        private void Awake()
+        public GameObject PlayerEnvironmentUI;
+        public GameObject EnemyEnvironmentUI;
+        public void Awake()
         {
             Instance = this;
             /*if (MainManager.Instance.UseNewBattleSystem)
@@ -125,15 +131,15 @@ namespace PCRCaculator.Battle
             }*/
 
         }
-        private void Start()
+        public void Start()
         {
             m_LastUpdateShowTime = Time.realtimeSinceStartup;
             if(myGameCtrl != null)
             {
                 _Update += _Update_1;
             }
-            _Update += _UpdateFPSCount;
-            timeScaleSlider.value = GuildManager.Instance?.calSlider?.value ?? 1;
+            _Update += _UpdateFPSCount; 
+            timeScaleSlider.value = (int)(Math.Log(GuildManager.Instance.SettingData.calSpeed, 2) + 3);
             inputActions = new Dictionary<KeyCode, Action>
             {
                 { KeyCode.RightArrow, StepButton }, // 方向右键
@@ -163,6 +169,24 @@ namespace PCRCaculator.Battle
                 { KeyCode.Backslash, 12 } // \键
             };
         }
+        public void SetPauseFrame()
+        {
+            OnPauseFrameEndEdit(pauseTime != null ? pauseTime.text : string.Empty);
+        }
+        public void SetPauseFrame2()
+        {
+            OnPauseFrameEndEdit(pauseTime2 != null ? pauseTime2.text : string.Empty);
+        }
+        public void OnPauseFrameEndEdit(string value)
+        {
+#if UNITY_5_3_OR_NEWER
+            pauseTime.SetTextWithoutNotify(value);
+            pauseTime2.SetTextWithoutNotify(value);
+#endif
+            myGameCtrl.stopFrame = int.TryParse(value, out int frame) && frame >= 0
+                ? frame
+                : -1;
+        }
         public void ReStart()
         {
             guildTotalDamage = 0;
@@ -172,6 +196,7 @@ namespace PCRCaculator.Battle
             }
             debugStrList.Clear();
             imageSaved.Clear();
+            imageSaved2.Clear();
             timeScaleSlider.value = GuildManager.Instance.calSlider.value;
         }
         private HashSet<KeyCode> pressedKeys = new HashSet<KeyCode>();
@@ -296,16 +321,19 @@ namespace PCRCaculator.Battle
             }
         }
 
-        //private static StreamWriter sw = new StreamWriter(File.OpenWrite("logmessage.txt")){AutoFlush = true};
+        // private static StreamWriter sw = new StreamWriter(File.OpenWrite("logmessage.txt")){AutoFlush = true};
         public void LogMessage(string word, eLogMessageType logMessageType, bool isOther)
         {
+            long fpsCount = 0;
             if (myGameCtrl != null)
             {
                 fpsCount = BattleHeaderController.CurrentFrameCount;
             }
-            string logtext = $"({fpsCount}/{BattleManager.Instance.FrameCount}){word}\n";
+            // string logtext = $"({fpsCount}/{BattleManager.Instance.FrameCount}){word}\n";
+            string logtext = $"({fpsCount}){word}\n";
             debugStrList.Add(logtext);
-            //sw.WriteLine(logtext);
+            // sw.Write(logtext);
+#if UNITY_5_3_OR_NEWER
             Text debugText = debugText1;//= isOther ? debugText2 : debugText1;
             ScrollRect scrollRect = scrollRect1;//isOther ? scrollRect2 : scrollRect1;
             int overText = debugText.text.Length - maxTextLength;
@@ -336,6 +364,13 @@ namespace PCRCaculator.Battle
             }
             debugText.text += logtext;
             scrollRect.verticalNormalizedPosition = 0;
+#else
+#if ENABLE_THREADING
+            Console.Write($"[Thread #{Thread.CurrentThread.ManagedThreadId}] " + logtext);
+#else
+            Console.Write(logtext);
+#endif
+#endif
             if (logMessageType == eLogMessageType.ERROR)
             {
 #if UNITY_EDITOR
@@ -388,7 +423,7 @@ namespace PCRCaculator.Battle
         }
         public void SetUI_2(MyGameCtrl gameCtrl)
         {
-            guildTotalDamageNumber.gameObject.SetActive(false);            
+            guildTotalDamageNumber.gameObject.SetActive(false);
             for (int i = 0; i < PlayerUI.Count; i++)
             {
                 if (gameCtrl.playerUnitCtrl.Count > i)
@@ -420,7 +455,9 @@ namespace PCRCaculator.Battle
                     {
                         gameCtrl.enemyUnitCtrl[i].OnDamage += RefreshGuildEnemyTotalDamage2;
                         guildTotalDamageNumber.gameObject.SetActive(true);
-                    }else{
+                    }
+                    else
+                    {
                         EnemyUI[i].gameObject.SetActive(true);
                     }
                     EnemyUI[i].SetAlive();
@@ -436,10 +473,13 @@ namespace PCRCaculator.Battle
             SetToggle.isOn = gameCtrl.IsSetMode;
             if (!myGameCtrl.tempData.isGuildBattle)
             {
+#if !UNITY_EDITOR
                 debugBack.SetActive(false);
+#endif
                 // backGroundImage.sprite = jjcBackGround;
             }
             StartCoroutine(AutoSaveImage2());
+            SetTalentBonus();
         }
         public void SetSummonUI(UnitCtrl summon)
         {
@@ -476,14 +516,17 @@ namespace PCRCaculator.Battle
             {
                 MainManager.Instance.WindowMessage("请先停止优化！");
             }
-            else if ((BattleManager.Instance?.BossUnit?.Hp ?? 0) == 0)
+            else if (BattleManager.Instance?.EnemyList?.All(enemy => enemy.Hp <= 0) ?? true)
             {
                 ExitButton2();
             }
             else
             {
-                BattleManager.Instance.BossUnit.Hp = 0;
-                BattleManager.Instance.BossUnit.SetState(UnitCtrl.ActionState.DIE);
+                for (int i = 0; i < BattleManager.Instance.EnemyList.Count; i++)
+                {
+                    BattleManager.Instance.EnemyList[i].Hp = 0;
+                    BattleManager.Instance.EnemyList[i].SetState(UnitCtrl.ActionState.DIE);
+                }
             }
         }
 
@@ -656,16 +699,67 @@ namespace PCRCaculator.Battle
                 MyGameCtrl.Instance.SetBattleSpeed(scale);
             }
         }
-        public void SetEnvironmentUI(int enyType, bool isActive)
+        public void SetEnvironmentUI(int enyType, bool isActive, bool isEnemy)
         {
+            GameObject targetUI = isEnemy ? PlayerEnvironmentUI : EnemyEnvironmentUI;
+
             if (isActive)
             {
+                if (enyType >= buffDebuffIcons.Count)
+                {
+                    LogMessage("未设置" + ((eStateIconType)enyType).GetDescription() + "的环境Buff图标！", eLogMessageType.ERROR, false);
+                    return;
+                }
                 Sprite iconSprite = buffDebuffIcons[enyType];
-                Transform a = EnvironmentUI.transform.Find("Image");
-                Image b = a.GetComponent<Image>();
-                b.sprite = iconSprite;
+                Transform imageTransform = targetUI.transform.Find("Image");
+                Image imageComponent = imageTransform.GetComponent<Image>();
+                imageComponent.sprite = iconSprite;
             }
-            EnvironmentUI.SetActive(isActive);
+
+            targetUI.SetActive(isActive);
+        }
+        public void SetTalentBonus()
+        {
+            // 隐藏所有属性图标
+            for (int i = 0; i < talentBonus.Count; i++)
+            {
+                talentBonus[i].gameObject.SetActive(false);
+            }
+
+            bool anyBonusGreaterThanZero = BattleManager.Instance.UnitTalentFormationBonusDictionary.Values.Any(value => value > 0);
+            talentBonus[5].SetActive(anyBonusGreaterThanZero);
+
+            if (!anyBonusGreaterThanZero) return;
+
+            // 设置对应的图标
+            int bonusIndex = 0;
+            for (int talentId = 1; talentId <= 5 && bonusIndex < 2; talentId++)
+            {
+                if (BattleManager.Instance.UnitTalentFormationBonusDictionary.TryGetValue(talentId, out long bonusValue) && bonusValue > 0)
+                {
+                    if (bonusIndex < talentBonus.Count)
+                    {
+                        if (bonusIndex == 0)
+                        {
+                            talentBonus[0].sprite = talentBonusBackground[talentId - 1];
+                            talentBonus[0].gameObject.SetActive(true);
+                            talentBonus[2].sprite = talentBonusIcon[talentId - 1];
+                            talentBonus[4].sprite = talentBonusIcon[talentId - 1];
+                            talentBonus[4].gameObject.SetActive(true);
+                        }
+                        else if (bonusIndex == 1)
+                        {
+                            talentBonus[4].gameObject.SetActive(false);
+                            talentBonus[1].sprite = talentBonusBackground2[talentId - 2];
+                            talentBonus[1].gameObject.SetActive(true);
+                            talentBonus[2].gameObject.SetActive(true);
+                            talentBonus[3].sprite = talentBonusIcon[talentId - 1];
+                            talentBonus[3].gameObject.SetActive(true);
+                        }
+                        bonusIndex++;
+                    }
+                }
+            }
         }
         public Sprite GetAbnormalIconSprite(eStateIconType stateIconType)
         {
@@ -681,7 +775,7 @@ namespace PCRCaculator.Battle
             }
             return buffDebuffIcons[0];
         }
-        public void SetDamageNumber(Vector3 pos,int value, eDamageType damageType, eDamageEffectType effectType, bool isCritical = false, bool isTotal = false)
+        public void SetDamageNumber(Vector3 pos, long value, eDamageType damageType, eDamageEffectType effectType, bool isCritical = false, bool isTotal = false)
         {
             string valuestr = value.ToString();
             List<Sprite> numbers = new List<Sprite>();
@@ -765,7 +859,7 @@ namespace PCRCaculator.Battle
             a.transform.position = pos;
             a.GetComponent<DamageNumbers>().SetMiss(scale*DamageScale);
         }
-        public void RefreshGuildEnemyTotalDamage(float value)
+        public void RefreshGuildEnemyTotalDamage(long value)
         {
             guildTotalDamage += value;
             int valueint = (int)guildTotalDamage;
@@ -781,7 +875,7 @@ namespace PCRCaculator.Battle
 
             guildTotalDamageNumber.SetDamageNumber(null, numbers, sprite_total_physical, 2);
         }
-        public void RefreshGuildEnemyTotalDamage2(bool byAttack, FloatWithEx value,bool critical)
+        public void RefreshGuildEnemyTotalDamage2(bool byAttack, LongWithEx value,bool critical)
         {
             RefreshGuildEnemyTotalDamage(value);
         }
@@ -803,6 +897,7 @@ namespace PCRCaculator.Battle
 
         public IEnumerator CaptureByUI(RectTransform UIRect,int extendValue=0)
         {
+#if UNITY_5_3_OR_NEWER
             //等待帧画面渲染结束
             yield return new WaitForEndOfFrame();
 
@@ -822,6 +917,9 @@ namespace PCRCaculator.Battle
             byte[] bytes = tex.EncodeToPNG();
             //保存
             imageSaved.Add(bytes);
+#else
+            yield return null;
+#endif
         }
         public IEnumerator AutoSaveImage()
         {
@@ -843,10 +941,11 @@ namespace PCRCaculator.Battle
             yield return null;
             foreach (var unitctrl in myGameCtrl.playerUnitCtrl.ToArray())
             {
+                if (unitctrl.IsSummonOrPhantom) continue;
                 screenshootBt.SetButton(unitctrl);
                 yield return null;
-                yield return new WaitForEndOfFrame();                
-                byte[] bytes = SaveRenderTexture(screenShootTx);                
+                yield return new WaitForEndOfFrame();
+                byte[] bytes = SaveRenderTexture(screenShootTx);
                 imageSaved.Add(bytes);
                 yield return null;
             }
@@ -855,11 +954,32 @@ namespace PCRCaculator.Battle
             yield return new WaitForEndOfFrame();
             byte[] bytes2 = SaveRenderTexture(screenShootTx);
             imageSaved.Add(bytes2);
-
+            yield return null;
+            screenshootEx.SetActive(true);
+            for (int i = 0; i < myGameCtrl.tempData.playerList.Count; i++)
+            {
+                for (int j = 0; j < 3; j++)
+                {
+                    int[] exEquipSubsData = null;
+                    if (myGameCtrl.tempData.playerList[i].exEquipSubs != null &&
+                        myGameCtrl.tempData.playerList[i].exEquipSubs.ContainsKey(j))
+                    {
+                        exEquipSubsData = myGameCtrl.tempData.playerList[i].exEquipSubs[j];
+                    }
+                    screenshootEx.SetExEquipmentIcon(myGameCtrl.tempData.playerList[i].unitId, myGameCtrl.tempData.playerList[i].exEquip[j], myGameCtrl.tempData.playerList[i].exEquipLevel[j], exEquipSubsData, j);
+                    yield return null;
+                    yield return new WaitForEndOfFrame();
+                    byte[] equipBytes = SaveRenderTexture(screenShootTx);
+                    imageSaved2.Add(equipBytes); // 保存到imageSaved2
+                    yield return null;
+                }
+            }
+            screenshootEx.SetActive(false);
         }
         //将RenderTexture保存成一张png图片  
         public byte[] SaveRenderTexture(RenderTexture rt)
         {
+#if UNITY_5_3_OR_NEWER
             RenderTexture prev = RenderTexture.active;
             RenderTexture.active = rt;
             Texture2D png = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
@@ -870,12 +990,19 @@ namespace PCRCaculator.Battle
             png = null;
             RenderTexture.active = prev;
             return bytes;
+#else
+            return null;
+#endif
 
         }
         public List<byte[]> GetCharactersImage()
         {
             return imageSaved;
         }
+        // public List<byte[]> GetExequipImage()
+        // {
+        //     return imageSaved2;
+        // }
         public void SetBUFFUIShowButton()
         {
             if (!BattleHeaderController.Instance.GetIsPause())

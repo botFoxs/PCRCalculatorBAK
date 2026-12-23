@@ -24,7 +24,7 @@ namespace Elements
 
 		public eFieldEffectType FieldEffectType;
 
-		public float Value;
+		public double Value;
 
 		public override void StartField()
 		{
@@ -57,14 +57,18 @@ namespace Elements
 			for (int count = base.TargetList.Count; i < count; i++)
 			{
 				UnitCtrl owner = base.TargetList[i].Owner;
-				if (!owner.IsDead && !((float)(long)owner.Hp <= 0f) && !list.Contains(owner))
+				if (!owner.IsDead && !((long)owner.Hp <= 0f) && !list.Contains(owner))
 				{
-					var val = Value;
+					double val = Value;
 					if (owner.IsAbnormalState(UnitCtrl.eAbnormalState.ENERGY_DAMAGE_REDUCE) && val < 0f)
 					{
 						val *= owner.GetAbnormalStateMainValue(UnitCtrl.eAbnormalStateCategory.ENERGY_DAMAGE_REDUCE);
 					}
-					owner.ChargeEnergy(eSetEnergyType.BY_CHANGE_ENERGY, val, ChargeType == eChargeType.INCREASE, base.PPOJKIDHGNJ);
+					if (owner.IsAbnormalState(UnitCtrl.eAbnormalState.ENERGY_DAMAGE_REDUCE_LIMIT) && val < 0f)
+					{
+						val = Math.Max(val, -owner.GetAbnormalStateMainValue(UnitCtrl.eAbnormalStateCategory.ENERGY_DAMAGE_REDUCE_LIMIT));
+					}
+					owner.ChargeEnergy(eSetEnergyType.BY_CHANGE_ENERGY, val, ChargeType == eChargeType.INCREASE, base.Source);
 					list.Add(owner);
 				}
 			}
@@ -79,14 +83,14 @@ namespace Elements
 			//Singleton<LCEGKJFKOPD>.Instance.LoadChargeEnergyFieldEffect();
 		}
 
-		public override void ExecAction(UnitCtrl _source, BasePartsData _target, int _num, UnitActionController _sourceActionController, Skill _skill, float _starttime, Dictionary<int, bool> _enabledChildAction, Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+		public override void ExecAction(UnitCtrl _source, BasePartsData _target, int _num, UnitActionController _sourceActionController, Skill _skill, float _starttime, Dictionary<int, bool> _enabledChildAction, ValueDictionary _valueDictionary)
 		{
 			base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
 			ChargeEnergyFieldData.eChargeType actionDetail = (ChargeEnergyFieldData.eChargeType)base.ActionDetail1;
-			float num = _valueDictionary[eValueNumber.VALUE_1];
+			double num = _valueDictionary[eValueNumber.VALUE_1];
 			if (actionDetail == ChargeEnergyFieldData.eChargeType.DECREASE)
 			{
-				num *= -1f;
+				num *= -1.0;
 			}
 			GameObject uniqueEffectPrefab = null;
 			GameObject uniqueEffectPrefabLeft = null;
@@ -97,22 +101,22 @@ namespace Elements
 			}
 			ChargeEnergyFieldData pFDAEFDOBIP = new ChargeEnergyFieldData
 			{
-				KNLCAOOKHPP = eFieldType.HEAL,
+				FildType = eFieldType.HEAL,
 				ChargeType = actionDetail,
-				HKDBJHAIOMB = eFieldExecType.REPEAT,
-				StayTime = _valueDictionary[eValueNumber.VALUE_3],
+				ExecType = eFieldExecType.REPEAT,
+				StayTime = (float)_valueDictionary[eValueNumber.VALUE_3],
 				CenterX = _target.GetLocalPosition().x + base.Position,
-				Size = _valueDictionary[eValueNumber.VALUE_5],
-				LCHLGLAFJED = ((_source.IsOther == (actionDetail == ChargeEnergyFieldData.eChargeType.INCREASE)) ? eFieldTargetType.ENEMY : eFieldTargetType.PLAYER),
-				EGEPDDJBILL = ((_skill.BlackOutTime > 0f) ? _source : null),
+				Size = (float)_valueDictionary[eValueNumber.VALUE_5],
+				FieldTargetType = ((_source.IsOther == (actionDetail == ChargeEnergyFieldData.eChargeType.INCREASE)) ? eFieldTargetType.ENEMY : eFieldTargetType.PLAYER),
+				PauseTarget = ((_skill.BlackOutTime > 0f) ? _source : null),
 				FieldEffectType = (ChargeEnergyFieldData.eFieldEffectType)base.ActionDetail3,
 				TargetList = new List<BasePartsData>(),
 				TargetSet = new HashSet<BasePartsData>(),
 				Value = num,
-				PPOJKIDHGNJ = _source,
-				PMHDBOJMEAD = _skill,
-				HGMNJJBLJIO = uniqueEffectPrefab,
-				LALMMFAOJDP = uniqueEffectPrefabLeft
+				Source = _source,
+				Skill = _skill,
+				UniqueEffectPrefab = uniqueEffectPrefab,
+				UniqueEffectPrefabLeft = uniqueEffectPrefabLeft
 			};
 			pFDAEFDOBIP.Cache();
             base.battleManager.ExecField(pFDAEFDOBIP, base.ActionId);
@@ -121,8 +125,8 @@ namespace Elements
 		public override void SetLevel(float _level)
 		{
 			base.SetLevel(_level);
-			base.Value[eValueNumber.VALUE_1] = (float)((double)base.MasterData.action_value_1 + Math.Ceiling((double)base.MasterData.action_value_2 * (double)_level));
-			base.Value[eValueNumber.VALUE_3] = (float)((double)base.MasterData.action_value_3 + (double)base.MasterData.action_value_4 * (double)_level);
+			base.Value[eValueNumber.VALUE_1] = ((double)base.MasterData.action_value_1 + Math.Ceiling((double)base.MasterData.action_value_2 * (double)_level));
+			base.Value[eValueNumber.VALUE_3] = ((double)base.MasterData.action_value_3 + (double)base.MasterData.action_value_4 * (double)_level);
 		}
 	}
 }

@@ -23,19 +23,25 @@ namespace Elements
         /// null means no other action
         /// should always 'is null or is {.value = 0}' when execAction called
         /// </summary>
-        public FloatWithEx oppositeActionProb;
+        public DoubleWithEx oppositeActionProb;
 
         public string sortinfo;
 
         //private static Yggdrasil<ActionParameter> staticSingletonTree;
+#if ENABLE_THREADING
+        private BattleManager staticBattleManager;
+        private BattleEffectPoolInterface staticBattleEffectPool;
+        private BattleLogIntreface staticBattleLog;
+#else
         private static BattleManager staticBattleManager;
         private static BattleEffectPoolInterface staticBattleEffectPool;
         private static BattleLogIntreface staticBattleLog;
+#endif
         public eActionType ActionType;
         public OnActionEndDelegate OnActionEnd;
         public bool IsSearchAndSorted;
         public bool IsAlwaysChargeEnegry;
-        public float EnergyChargeMultiple = 1f;
+        public double EnergyChargeMultiple = 1f;
         //protected List<SkillEffectCtrl> changePatternCurrentSkillEffect = new List<SkillEffectCtrl>();
 
         protected BattleManager battleManager => staticBattleManager;
@@ -54,6 +60,9 @@ namespace Elements
 
         public float TargetWidth { get; set; }
 
+        public bool TriggerCall { get; set; } = true;
+
+
         public DirectionType Direction { get; set; }
 
         public float Position { get; set; }
@@ -68,7 +77,7 @@ namespace Elements
 
         public List<BasePartsData> TargetList { get; set; }
 
-        public Dictionary<eValueNumber, FloatWithEx> Value { get; set; }
+        public ValueDictionary Value { get; set; }
 
         public float[] ExecTime { get; set; }
 
@@ -100,6 +109,8 @@ namespace Elements
         public Action OnInitWhenNoTarget { get; set; }
 
         public bool CancelByIfForAll { get; set; }
+
+        public bool NoDelayExecByTriggerOnly { get; set; }
 
         public Dictionary<BasePartsData, long> IdOffsetDictionary { get; set; }
 
@@ -138,29 +149,48 @@ namespace Elements
         public Dictionary<BasePartsData, long> LimitDamageDictionaryMgc { get; set; } =
             new Dictionary<BasePartsData, long>();
 
-        public Dictionary<BasePartsData, FloatWithEx> TotalDamageDictionary { get; set; } =
-            new Dictionary<BasePartsData, FloatWithEx>();
+        public Dictionary<BasePartsData, double> ReductionDamageDictionaryAtk { get; set; } =
+            new Dictionary<BasePartsData, double>();
 
-        public Dictionary<eValueNumber, FloatWithEx> AdditionalValue { get; set; }
+        public Dictionary<BasePartsData, double> ReductionDamageDictionaryAtkForEnergy { get; set; } =
+            new Dictionary<BasePartsData, double>();
 
-        public Dictionary<eValueNumber, FloatWithEx> MultipleValue { get; set; }
+        public Dictionary<BasePartsData, double> ReductionDamageDictionaryMgc { get; set; } =
+            new Dictionary<BasePartsData, double>();
 
-        public Dictionary<eValueNumber, FloatWithEx> DivideValue { get; set; }
+        public Dictionary<BasePartsData, double> ReductionDamageDictionaryMgcForEnergy { get; set; } =
+            new Dictionary<BasePartsData, double>();
+
+        public Dictionary<BasePartsData, double> ReductionDamageDictionaryAll { get; set; } =
+            new Dictionary<BasePartsData, double>();
+
+        public Dictionary<BasePartsData, double> ReductionDamageDictionaryAllForEnergy { get; set; } =
+            new Dictionary<BasePartsData, double>();
+
+        public Dictionary<BasePartsData, LongWithEx> TotalDamageDictionary { get; set; } =
+            new Dictionary<BasePartsData, LongWithEx>();
+
+        public ValueDictionary AdditionalValue { get; set; }
+
+        public ValueDictionary MultipleValue { get; set; }
+
+        public ValueDictionary DivideValue { get; set; }
 
         public MasterSkillAction.SkillAction MasterData { get; set; }
 
         public eEffectType EffectType { get; set; }
 
         public bool IgnoreDecoy { get; set; }
+        public bool IsExEquipSkillAction { get; set; }
         public List<UnitCtrl> ExecedMultiBossList { get; set; } = new List<UnitCtrl>();
+        public Dictionary<UnitCtrl, double> AllSealDamageCutExecValueDic { get; set; } = new Dictionary<UnitCtrl, double>();
+        public double AllSealDamageCutValueForCountZero { get; set; } = -1.0;
+        // public bool AlreadyTriggerCause { get; set; } // no longer used
+        public HashSet<TriggerAction> AlreadyTriggeredActions { get; set; }
+        public bool IgnoreTriggerCausedByTrigger { get; set; }
 
-        public static void StaticRelease()
-        {
-            //ActionParameter.staticSingletonTree = (Yggdrasil<ActionParameter>) null;
-            staticBattleManager = null;
-            staticBattleEffectPool = null;
-            staticBattleLog = null;
-        }
+
+        public BasePartsData ProtectedParts { get; set; }
 
         public ActionParameter()
         {
@@ -178,6 +208,13 @@ namespace Elements
             HitOnceKeyList = new List<BasePartsData>();
             AlreadyExecedData = new Dictionary<UnitCtrl, Dictionary<int, ActionExecedData>>();
             AlreadyExecedKeys = new Dictionary<UnitCtrl, List<int>>();
+            AlreadyTriggeredActions = new HashSet<TriggerAction>();
+            ReductionDamageDictionaryAtk = new Dictionary<BasePartsData, double>();
+            ReductionDamageDictionaryAtkForEnergy = new Dictionary<BasePartsData, double>();
+            ReductionDamageDictionaryMgc = new Dictionary<BasePartsData, double>();
+            ReductionDamageDictionaryMgcForEnergy = new Dictionary<BasePartsData, double>();
+            ReductionDamageDictionaryAll = new Dictionary<BasePartsData, double>();
+            ReductionDamageDictionaryAllForEnergy = new Dictionary<BasePartsData, double>();
         }
 
         public virtual void Initialize(UnitCtrl _ownerUnitCtrl) => Initialize();
@@ -214,7 +251,7 @@ namespace Elements
             Skill _skill,
             float _starttime,
             Dictionary<int, bool> _enabledChildAction,
-            Dictionary<eValueNumber, FloatWithEx> _valueDictionary,
+            ValueDictionary _valueDictionary,
             Action<string> callBack = null)
         {
             ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction,
@@ -233,7 +270,7 @@ namespace Elements
             Skill _skill,
             float _starttime,
             Dictionary<int, bool> _enabledChildAction,
-            Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+            ValueDictionary _valueDictionary)
 
         {
         }
@@ -250,6 +287,10 @@ namespace Elements
             Skill _skill)
         {
             ExecedMultiBossList.Clear();
+            AllSealDamageCutExecValueDic.Clear();
+            AlreadyTriggeredActions.Clear();
+            ExecedMultiBossList.Clear();
+            AllSealDamageCutValueForCountZero = -1.0;
             ResetHitData();
         }
 
@@ -320,8 +361,11 @@ namespace Elements
                 ++AlreadyExecedData[_target][_num].TargetPartsNumber;
         }
 
-        public void AppendIsAlreadyExeced(UnitCtrl _target, int _num) =>
-            AlreadyExecedData[_target][_num].AlreadyExeced = true;
+        public void AppendIsAlreadyExeced(UnitCtrl _target, int _num)
+        {
+            if (!SkipAppendIsAlreadyExeced)
+                AlreadyExecedData[_target][_num].AlreadyExeced = true;
+        }
 
         public bool JudgeLastAndNotExeced(UnitCtrl _target, int _num)
         {
@@ -331,90 +375,95 @@ namespace Elements
                    actionExecedData.ExecedPartsNumber == actionExecedData.TargetPartsNumber;
         }
 
-        public delegate void OnDamageHitDelegate(FloatWithEx damage);
+        public bool IsChangeSpeedAction()
+        {
+            return (ActionType == eActionType.CHANGE_SPEED || ActionType == eActionType.FORCE_CHANGE_SPEED) &&
+                   (uint)(ActionDetail1 - 1) < 2U;
+        }
+
+        // RVA: 0x354BC2C Offset: 0x354BC2C VA: 0x354BC2C Slot: 11
+        public virtual bool IsIgnoreDebuffImmune() // TODO forceChangeSpeed action(no implement) return true
+        {
+            return false;
+        }
+
+
+        // RVA: 0x27C95C0 Offset: 0x27C95C0 VA: 0x27C95C0 Slot: 12
+        public virtual DoubleWithEx GetActionBaseValue(UnitCtrl _source, eValueNumber _type)
+        {
+            DoubleWithEx val;
+            Value.TryGetValue(_type, out val);
+            return val;
+        }
+
+        public delegate void OnDamageHitDelegate(LongWithEx damage);
 
         public delegate void OnActionEndDelegate();
 
         public ProbEvent relatedEvent;
 
-        public Dictionary<eValueNumber, FloatWithEx> oppositeValue = new Dictionary<eValueNumber, FloatWithEx>();
+        public ValueDictionary oppositeValue = new ValueDictionary();
 
-        public Dictionary<eValueNumber, FloatWithEx> PrepareActionValue()
+        public ValueDictionary PrepareActionValue(UnitCtrl _owner)
         {
 
-            Dictionary<eValueNumber, FloatWithEx> additionalValue = AdditionalValue;
-            Dictionary<eValueNumber, FloatWithEx> multipleValue = MultipleValue;
-            Dictionary<eValueNumber, FloatWithEx> divideValue = DivideValue;
-            Func<ActionParameter, eValueNumber, FloatWithEx> func = (_action, _type) =>
+            ValueDictionary additionalValue = AdditionalValue;
+            ValueDictionary multipleValue = MultipleValue;
+            ValueDictionary divideValue = DivideValue;
+            Func<ActionParameter, eValueNumber, DoubleWithEx> func = (_action, _type) =>
             {
-                FloatWithEx num1 = 0.0f;
-                if (additionalValue != null && additionalValue.ContainsKey(_type))
-                    num1 = additionalValue[_type];
-                FloatWithEx num2 = 1f;
-                if (multipleValue != null && multipleValue.ContainsKey(_type))
-                    num2 = multipleValue[_type];
-                FloatWithEx num3 = 1f;
-                if (divideValue != null && divideValue.ContainsKey(_type) && (double) divideValue[_type] != 0.0)
-                    num3 = divideValue[_type];
-                FloatWithEx num4 = 0.0f;
-                _action.Value.TryGetValue(_type, out num4);
+                DoubleWithEx num1 = 0.0;
+                if (additionalValue != null && additionalValue.TryGetValue(_type, out var value))
+                    num1 = value;
+                DoubleWithEx num2 = 1.0;
+                if (multipleValue != null && multipleValue.TryGetValue(_type, out var value1))
+                    num2 = value1;
+                DoubleWithEx num3 = 1;
+                if (divideValue != null && divideValue.TryGetValue(_type, out var value2))
+                    if ((double) value2 != 0.0)
+                        num3 = value2;
+                DoubleWithEx num4 = 0.0;
+                // _action.Value.TryGetValue(_type, out num4);
+                num4 = _action.GetActionBaseValue(_owner, _type);
                 if ((object) oppositeActionProb == null)
                     return (num1 + num4) * num2 / num3;
                 var result = (num1 + num4) * num2 / num3;
                 var opp = oppositeValue.TryGetValue(_type, out var val) ? val : 0;
                 return result * (1 - oppositeActionProb) + opp * oppositeActionProb;
             };
-            Dictionary<eValueNumber, FloatWithEx> _valueDictionary =
-                new Dictionary<eValueNumber, FloatWithEx>(new eValueNumber_DictComparer())
-                {
-                    {
-                        eValueNumber.VALUE_1,
-                        func(this, eValueNumber.VALUE_1)
-                    },
-                    {
-                        eValueNumber.VALUE_2,
-                        func(this, eValueNumber.VALUE_2)
-                    },
-                    {
-                        eValueNumber.VALUE_3,
-                        func(this, eValueNumber.VALUE_3)
-                    },
-                    {
-                        eValueNumber.VALUE_4,
-                        func(this, eValueNumber.VALUE_4)
-                    },
-                    {
-                        eValueNumber.VALUE_5,
-                        func(this, eValueNumber.VALUE_5)
-                    },
-                    {
-                        eValueNumber.VALUE_6,
-                        func(this, eValueNumber.VALUE_6)
-                    },
-                    {
-                        eValueNumber.VALUE_7,
-                        func(this, eValueNumber.VALUE_7)
-                    }
-                };
+            ValueDictionary _valueDictionary = new ValueDictionary();
+            _valueDictionary.Add(eValueNumber.VALUE_1, func(this, eValueNumber.VALUE_1));
+            _valueDictionary.Add(eValueNumber.VALUE_2, func(this, eValueNumber.VALUE_2));
+            _valueDictionary.Add(eValueNumber.VALUE_3, func(this, eValueNumber.VALUE_3));
+            _valueDictionary.Add(eValueNumber.VALUE_4, func(this, eValueNumber.VALUE_4));
+            _valueDictionary.Add(eValueNumber.VALUE_5, func(this, eValueNumber.VALUE_5));
+            _valueDictionary.Add(eValueNumber.VALUE_6, func(this, eValueNumber.VALUE_6));
+            _valueDictionary.Add(eValueNumber.VALUE_7, func(this, eValueNumber.VALUE_7));
             return _valueDictionary;
         }
 
         private int _level;
 
-        public string GetSkillDetail(UnitCtrl owner)
+        public string GetSkillDetail(UnitCtrl owner, Skill skill)
         {
+#if UNITY_5_3_OR_NEWER
             if (MasterData == null) return null;
+            var context = new ActionDescriptionContext(skill.ActionParameters.ConvertAll(action => (action.ActionId, action.DepenedActionId)));
             var param = ActionParameterSerializer.Actions.ActionParameter.type(MasterData.action_type);
-            param.init(owner.IsOther, MasterData.action_id, DepenedActionId, MasterData.class_id,  MasterData.action_type, MasterData.action_detail_1,
+            param.init(owner.IsOther, ActionId, DepenedActionId, MasterData.class_id,  MasterData.action_type, MasterData.action_detail_1,
                 MasterData.action_detail_2, MasterData.action_detail_3, MasterData.action_value_1, MasterData.action_value_2, MasterData.action_value_3,
                 MasterData.action_value_4, MasterData.action_value_5, MasterData.action_value_6, MasterData.action_value_7,
-                MasterData.target_assignment, MasterData.target_area, MasterData.target_range, MasterData.target_type, MasterData.target_number, MasterData.target_count, 
-                null, new List<SkillAction>());
+                MasterData.target_assignment, MasterData.target_area, MasterData.target_range, MasterData.target_type, MasterData.target_number, MasterData.target_count, context);
             UserSettings.expression = UserSettings.EXPRESSION_VALUE;
-            return param.localizedDetail(_level, new Property()
+            return param.describe(_level, new Property()
             {
-                atk = owner.Atk, magicStr = owner.MagicStr
+                atk = owner.Atk,
+                magicStr = owner.MagicStr,
+                attackType = (ActionParameterSerializer.Actions.ClassModifier)owner.AtkType
             });
+#else
+            return string.Empty;
+#endif
         }
     }
 }

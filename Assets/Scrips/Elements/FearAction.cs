@@ -12,6 +12,13 @@ namespace Elements
 {
   public class FearAction : ActionParameter
   {
+    private static readonly Dictionary<eFearType, UnitCtrl.eAbnormalState> abnormalStateDic =
+      new Dictionary<eFearType, UnitCtrl.eAbnormalState>
+      {
+        { eFearType.FEAR, UnitCtrl.eAbnormalState.FEAR },
+        { eFearType.ALL_FEAR, UnitCtrl.eAbnormalState.ALL_FEAR }
+      };
+
     public override void ExecAction(
       UnitCtrl _source,
       BasePartsData _target,
@@ -20,18 +27,21 @@ namespace Elements
       Skill _skill,
       float _starttime,
       Dictionary<int, bool> _enabledChildAction,
-      Dictionary<eValueNumber, FloatWithEx> _valueDictionary)
+      ValueDictionary _valueDictionary)
     {
       base.ExecAction(_source, _target, _num, _sourceActionController, _skill, _starttime, _enabledChildAction, _valueDictionary);
-      int num1 = BattleManager.Random(0.0f, 1f,
-          new RandomData(_source, _target.Owner, ActionId, 20, (float)_valueDictionary[eValueNumber.VALUE_3])) <= (double) _valueDictionary[eValueNumber.VALUE_3] ? 1 : 0;
-            double pp = BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel());
 
-            float num2 = BattleManager.Random(0.0f, 1f, new RandomData(_source, _target.Owner, ActionId, 20, (float)pp));
-      if (num1 != 0 && num2 <= (double) BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target.GetLevel()))
+      var firstRandomData = new RandomData(_source, _target.Owner, ActionId, 20, (float)_valueDictionary[eValueNumber.VALUE_3]);
+      int num1 = BattleUtil.LessThanOrApproximately((double)BattleManager.Random(0.0f, 1f, ref firstRandomData), (double)_valueDictionary[eValueNumber.VALUE_3]) ? 1 : 0;
+      // double pp = BattleUtil.GetDodgeByLevelDiff(_skill.Level, _target);
+      double pp = BattleUtil.CalcDodgeByLevelDiffUseParam(_skill.Level, _source, _target, IsExEquipSkillAction, 1.0f);
+
+      var randomData = new RandomData(_source, _target.Owner, ActionId, 20, (float)pp);
+      float num2 = BattleManager.Random(0.0f, 1f, ref randomData);
+      if (num1 != 0 && BattleUtil.LessThanOrApproximately(num2, (float)pp))
       {
         AppendIsAlreadyExeced(_target.Owner, _num);
-        _target.Owner.SetAbnormalState(_source, UnitCtrl.eAbnormalState.FEAR, _valueDictionary[eValueNumber.VALUE_1], this, _skill);
+        _target.Owner.SetAbnormalState(_source, abnormalStateDic[(eFearType)ActionDetail1], (float)_valueDictionary[eValueNumber.VALUE_1], this, _skill);
       }
       else
       {
@@ -48,8 +58,14 @@ namespace Elements
     public override void SetLevel(float _level)
     {
       base.SetLevel(_level);
-      Value[eValueNumber.VALUE_1] = (float) (MasterData.action_value_1 + MasterData.action_value_2 * _level);
-      Value[eValueNumber.VALUE_3] = (float) (MasterData.action_value_3 + MasterData.action_value_4 * _level);
+      Value[eValueNumber.VALUE_1] = (MasterData.action_value_1 + MasterData.action_value_2 * _level);
+      Value[eValueNumber.VALUE_3] = (MasterData.action_value_3 + MasterData.action_value_4 * _level);
+    }
+
+    private enum eFearType
+    {
+      FEAR = 0,
+      ALL_FEAR = 1
     }
   }
 }
